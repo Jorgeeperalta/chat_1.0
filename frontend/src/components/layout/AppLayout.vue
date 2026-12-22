@@ -122,6 +122,13 @@
               </template>
               <v-list-item-title>{{ $t('settings.preferences') }}</v-list-item-title>
             </v-list-item>
+            <!-- Solo super admin y responsables de organización: el panel es otra app (/admin) -->
+            <v-list-item v-if="canOpenAdminPanel" href="/admin">
+              <template v-slot:prepend>
+                <v-icon icon="mdi-view-dashboard-outline" />
+              </template>
+              <v-list-item-title>{{ $t('admin.panel') }}</v-list-item-title>
+            </v-list-item>
             <v-divider class="my-2" />
             <v-list-item @click="logout">
               <template v-slot:prepend>
@@ -177,6 +184,14 @@
           prepend-icon="mdi-home"
         >
           <v-list-item-title>{{ $t('common.home') }}</v-list-item-title>
+        </v-list-item>
+
+        <v-list-item
+          :to="{ name: 'learn' }"
+          :active="currentRoute.name === 'learn'"
+          prepend-icon="mdi-school-outline"
+        >
+          <v-list-item-title>{{ $t('learn.menu') }}</v-list-item-title>
         </v-list-item>
 
         <v-list-item
@@ -358,15 +373,11 @@ const recentConversations = computed(() => {
   return conversationStore.sortedConversations.slice(0, 5);
 });
 
-// Idiomas disponibles
-const availableLanguages = computed(() => [
-  { value: 'es', text: 'Español', icon: 'mdi-flag-outline-es' },
-  { value: 'en', text: 'English', icon: 'mdi-flag-outline-us' },
-  { value: 'fr', text: 'Français', icon: 'mdi-flag-outline-fr' },
-  { value: 'de', text: 'Deutsch', icon: 'mdi-flag-outline-de' },
-  { value: 'it', text: 'Italiano', icon: 'mdi-flag-outline-it' },
-  { value: 'pt', text: 'Português', icon: 'mdi-flag-outline-pt' },
-]);
+// Idiomas disponibles: los mismos que ofrece el registro (tabla languages, vía /api/languages),
+// cada uno con su nombre en su propio idioma
+const availableLanguages = computed(() => translationStore.languages
+  .filter(language => language.is_active !== false)
+  .map(language => ({ value: language.code, text: language.native_name || language.name })));
 
 // Idioma al que se le traducen los mensajes: el elegido o, si no eligió, su idioma nativo
 // (igual que el servidor). No es el idioma de las etiquetas, que sigue al navegador.
@@ -380,7 +391,7 @@ const currentLanguage = computed(() => {
 
 const currentLanguageName = computed(() => {
   const lang = availableLanguages.value.find(l => l.value === currentLanguage.value);
-  return lang ? lang.text : 'Español';
+  return lang ? lang.text : (currentLanguage.value || '').toUpperCase();
 });
 
 // ============================================
@@ -410,6 +421,8 @@ const changeLanguage = async (lang) => {
     snackbar?.error(t('settings.translationLanguageError'));
   }
 };
+
+const canOpenAdminPanel = computed(() => ['superadmin', 'org_admin'].includes(authStore.user?.role));
 
 const logout = async () => {
   try {

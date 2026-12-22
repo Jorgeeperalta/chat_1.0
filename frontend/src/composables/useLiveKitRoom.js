@@ -8,6 +8,12 @@
 import { ref, shallowRef, triggerRef, onBeforeUnmount } from 'vue';
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 
+const MIC_RETRY_DELAY_MS = 1000;
+
+/** ¿Quedó publicado el micrófono (con su pista de audio)? */
+const isMicrophonePublished = (room) =>
+  Boolean(room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track);
+
 export function useLiveKitRoom() {
   const room = shallowRef(null);
   const state = ref('idle'); // idle | connecting | connected | reconnecting | disconnected | error
@@ -19,6 +25,7 @@ export function useLiveKitRoom() {
   const cameraEnabled = ref(false);
   const screenSharing = ref(false);
   const audioBlocked = ref(false); // el navegador no deja reproducir audio hasta un toque
+  const micPublishFailed = ref(false); // conectado, pero el micrófono no se publicó (nadie te escucha)
   const revision = ref(0);
 
   // Audio de los demás: un <audio> por pista, fuera de la vista
@@ -126,7 +133,25 @@ export function useLiveKitRoom() {
         await current.localParticipant.setMicrophoneEnabled(true).catch(() => {});
       }
     }
+
+    // Verificación: el micrófono tiene que quedar publicado. Si no (permiso dado tarde,
+    // micrófono ocupado), se reintenta una vez; si sigue sin estar, la pantalla avisa.
+    if (!isMicrophonePublished(current)) {
+      await new Promise(resolve => setTimeout(resolve, MIC_RETRY_DELAY_MS));
+      await current.localParticipant.setMicrophoneEnabled(true).catch(() => {});
+    }
+    micPublishFailed.value = !isMicrophonePublished(current);
     refresh();
+  };
+
+  /** Reintento manual (botón del aviso "no se pudo activar el micrófono") */
+  const retryMicrophone = async () => {
+    const current = room.value;
+    if (!current) return false;
+    await current.localParticipant.setMicrophoneEnabled(true).catch(() => {});
+    micPublishFailed.value = !isMicrophonePublished(current);
+    refresh();
+    return !micPublishFailed.value;
   };
 
   const toggleMicrophone = async () => {
@@ -191,8 +216,10 @@ export function useLiveKitRoom() {
     cameraEnabled,
     screenSharing,
     audioBlocked,
+    micPublishFailed,
     revision,
     connect,
+    retryMicrophone,
     leave,
     toggleMicrophone,
     toggleCamera,

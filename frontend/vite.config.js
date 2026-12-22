@@ -11,7 +11,9 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath, URL } from 'node:url';
 
 // Rutas que atiende el backend: el service worker nunca debe responderlas con index.html
-const BACKEND_ROUTES = [/^\/api\//, /^\/socket\.io\//, /^\/uploads\//, /^\/health$/];
+// Rutas que no son del chat: el service worker no las reemplaza por index.html
+// (/admin es el panel de control, otra app servida por el mismo servidor)
+const BACKEND_ROUTES = [/^\/api\//, /^\/socket\.io\//, /^\/uploads\//, /^\/health$/, /^\/admin(\/|$)/];
 
 // https://vitejs.dev/config/
 export default defineConfig({

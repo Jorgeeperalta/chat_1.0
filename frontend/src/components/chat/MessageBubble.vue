@@ -265,7 +265,25 @@
                 <v-icon size="small" start icon="mdi-translate" />
                 {{ $t('chat.showTranslation') }}
               </v-btn>
+
+              <!-- Modo práctica: original, traducción y pronunciación frase por frase -->
+              <v-btn
+                v-if="canPractice"
+                variant="tonal"
+                size="x-small"
+                color="primary"
+                class="mt-1 practice-button"
+                @click.stop="practiceOpen = true"
+              >
+                <v-icon size="small" start icon="mdi-school-outline" />
+                {{ $t('practice.open') }}
+              </v-btn>
             </div>
+            <PracticeModeDialog
+              v-if="practiceOpen"
+              v-model="practiceOpen"
+              :message="message"
+            />
           </div>
         </template>
 
@@ -318,6 +336,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useThemeStore } from '@/stores/themeStore';
 import VoiceMessagePlayer from './VoiceMessagePlayer.vue';
+import PracticeModeDialog from './PracticeModeDialog.vue';
 import { getMessagePreview, getAvatarColor } from '@/utils/conversationDisplay';
 
 // ============================================
@@ -467,6 +486,12 @@ const formatFileSize = (bytes) => {
 // ---- Notas de voz: versión traducida y hablada en mi idioma ----
 
 const playOriginalVoice = ref(false);
+// Modo práctica: notas ya guardadas (con id del servidor), transcritas y con su audio
+const practiceOpen = ref(false);
+const canPractice = computed(() =>
+  !isDeleted.value && Number.isInteger(Number(props.message.id)) && Number(props.message.id) > 0
+  && Boolean(props.message.transcription) && Boolean(props.message.audio_url)
+);
 const hasTranslatedVoice = computed(() => !isCurrentUser.value && Boolean(props.message.translated_audio_url));
 const isTranslatedVoice = computed(() => hasTranslatedVoice.value && !playOriginalVoice.value);
 const voiceUrl = computed(() => (isTranslatedVoice.value ? props.message.translated_audio_url : props.message.audio_url));

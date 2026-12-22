@@ -16,6 +16,7 @@ const storageService = require('../services/storageService');
 const pushService = require('../services/pushService');
 const receiptService = require('../services/receiptService');
 const voicePipelineService = require('../services/voicePipelineService');
+const practiceService = require('../services/practiceService');
 const { getAttachmentType, sanitizeFileName } = require('../utils/attachmentTypes');
 const multer = require('multer');
 
@@ -899,6 +900,48 @@ router.post(
       });
     } catch (error) {
       logger.error(`❌ Error al marcar todos como leídos en conversación ${req.params.conversationId}: ${error.message}`);
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/messages/:messageId/practice
+ * @description Modo práctica de una nota de voz: frase por frase, el original con sus tiempos,
+ * la traducción al idioma elegido y una guía de pronunciación del original
+ * @body {string} language - Código del idioma elegido (es, en, pt...)
+ * @access Privado (integrante de la conversación)
+ */
+router.post(
+  '/:messageId/practice',
+  authMiddleware.verifyToken,
+  [
+    param('messageId').isInt().withMessage('El ID del mensaje debe ser un número'),
+    body('language').isString().isLength({ min: 2, max: 10 }).withMessage('Falta el idioma'),
+  ],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ error: 'Validation Error', details: errors.array() });
+      }
+
+      const practice = await practiceService.getPractice({
+        messageId: Number(req.params.messageId),
+        userId: req.userId,
+        languageCode: req.body.language,
+      });
+      res.json({ success: true, practice });
+    } catch (error) {
+      if (error instanceof practiceService.PracticeError) {
+        return res.status(error.status).json({ error: error.code, message: error.code });
+      }
+      // Mistral caído o sin clave: no es un error del servidor de la app
+      if (error.response || error.isAxiosError) {
+        logger.warn(`⚠️ Modo práctica no disponible (mensaje ${req.params.messageId}): ${error.message}`);
+        return res.status(502).json({ error: 'practice_unavailable', message: 'practice_unavailable' });
+      }
+      logger.error(`❌ Error en el modo práctica del mensaje ${req.params.messageId}: ${error.message}`);
       next(error);
     }
   }

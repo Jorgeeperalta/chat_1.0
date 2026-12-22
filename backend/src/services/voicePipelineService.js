@@ -94,7 +94,7 @@ const processVoiceMessage = async ({ message, audioBuffer, mimeType, fileName, i
     const sourceLanguage = sourceLanguageId ? await models.Language.findByPk(sourceLanguageId) : null;
 
     // A. Transcripción con el idioma del emisor
-    const { text: transcription } = await mistralAudioService.transcribe(audioBuffer, {
+    const { text: transcription, segments } = await mistralAudioService.transcribe(audioBuffer, {
       fileName,
       mimeType,
       languageCode: sourceLanguage?.code,
@@ -106,6 +106,7 @@ const processVoiceMessage = async ({ message, audioBuffer, mimeType, fileName, i
 
     await message.update({
       audio_transcription: transcription || null,
+      transcription_segments: segments?.length ? segments : null,
       audio_transcription_language_id: sourceLanguage?.id ?? message.audio_transcription_language_id,
       original_language_id: sourceLanguage?.id ?? message.original_language_id,
       // Silencio o ruido: no hay nada que traducir

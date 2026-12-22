@@ -26,6 +26,15 @@
       </div>
     </v-card>
   </v-dialog>
+
+  <!-- Nadie atendió o quien llamaba cortó antes: llamada perdida, con opción de devolverla -->
+  <v-snackbar :model-value="!!missedCall" color="grey-darken-3" timeout="8000" location="top" @update:model-value="clearMissed">
+    <v-icon icon="mdi-phone-missed" start color="error" />
+    {{ $t('call.missed', { name: missedName }) }}
+    <template #actions>
+      <v-btn variant="text" color="primary" @click="callBack">{{ $t('call.callBack') }}</v-btn>
+    </template>
+  </v-snackbar>
 </template>
 
 <script setup>
@@ -44,7 +53,19 @@ const avatarUrl = computed(() => resolveMediaUrl(invite.value?.caller?.avatar_ur
 const avatarColor = computed(() => getAvatarColor(invite.value?.caller?.id));
 const initials = computed(() => getInitials(callerName.value));
 
-const decline = () => callStore.dismiss();
+const missedCall = computed(() => callStore.missed);
+const missedName = computed(() => (missedCall.value?.conversationType === 'group'
+  ? missedCall.value?.conversationName
+  : getUserDisplayName(missedCall.value?.caller)));
+const clearMissed = (open) => { if (!open) callStore.missed = null; };
+const callBack = () => {
+  const conversationId = missedCall.value?.conversationId;
+  callStore.missed = null;
+  if (conversationId) router.push({ name: 'call', params: { conversationId } });
+};
+
+// Corta el timbre acá y en mis otros dispositivos, y le avisa a quien llama
+const decline = () => callStore.decline();
 
 const accept = () => {
   const conversationId = invite.value.conversationId;

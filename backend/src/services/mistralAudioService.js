@@ -35,6 +35,18 @@ const FALLBACK_VOICES = [
 const isEmotionVariant = (voice) =>
   voice.type === 'preset' && voice.kind === 'ivc' && !String(voice.slug || '').endsWith('_neutral');
 
+/**
+ * Frases de la transcripción: [{ start, end, text }] con los tiempos en segundos (redondeados)
+ * y sin frases vacías
+ */
+const normalizeSegments = (segments) => (Array.isArray(segments) ? segments : [])
+  .map(segment => ({
+    start: Number.isFinite(segment?.start) ? Math.round(segment.start * 100) / 100 : null,
+    end: Number.isFinite(segment?.end) ? Math.round(segment.end * 100) / 100 : null,
+    text: String(segment?.text || '').trim(),
+  }))
+  .filter(segment => segment.text);
+
 /** "en_US", "pt-BR", "es" -> "en", "pt", "es" */
 const baseLanguage = (code) => String(code || '').toLowerCase().split(/[-_]/)[0];
 
@@ -111,12 +123,14 @@ class MistralAudioService {
    * @param {string} options.fileName - Con extensión (webm, ogg, m4a...): ayuda a reconocer el formato
    * @param {string} options.mimeType
    * @param {string} [options.languageCode] - Idioma del emisor: fijarlo mejora la precisión
-   * @returns {Promise<{text: string, audioSeconds: number|null}>}
+   * @returns {Promise<{text: string, audioSeconds: number|null, segments: Array<{start, end, text}>}>}
+   *   segments: cada frase con su inicio y fin en segundos (para el modo práctica)
    */
   async transcribe(audioBuffer, { fileName, mimeType, languageCode }) {
     const form = new FormData();
     form.append('model', config.mistral.sttModel);
     form.append('file', new Blob([audioBuffer], { type: mimeType }), fileName);
+    form.append('timestamp_granularities', 'segment');
     const language = baseLanguage(languageCode);
     if (language) form.append('language', language);
 
@@ -124,6 +138,7 @@ class MistralAudioService {
     return {
       text: String(result.text || '').trim(),
       audioSeconds: result.usage?.prompt_audio_seconds ?? null,
+      segments: normalizeSegments(result.segments),
     };
   }
 

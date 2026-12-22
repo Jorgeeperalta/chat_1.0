@@ -87,7 +87,10 @@
             density="comfortable"
             variant="outlined"
             prepend-inner-icon="mdi-email"
-            clearable
+            :clearable="!inviteToken"
+            :readonly="!!inviteToken"
+            :hint="inviteToken ? $t('invite.emailLocked') : ''"
+            :persistent-hint="!!inviteToken"
             autocomplete="email"
           />
         </v-col>
@@ -223,7 +226,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useDisplay } from 'vuetify';
 import { useAuthStore } from '@/stores/authStore';
@@ -236,6 +239,9 @@ import { detectLocale } from '@/i18n';
 // ============================================
 
 const router = useRouter();
+const route = useRoute();
+// Registro desde una invitación de organización: correo fijo y token para sumarse al crear la cuenta
+const inviteToken = typeof route.query.invite === 'string' ? route.query.invite : '';
 const authStore = useAuthStore();
 const themeStore = useThemeStore();
 const { t } = useI18n();
@@ -258,7 +264,7 @@ const form = ref({
   first_name: '',
   last_name: '',
   username: '',
-  email: '',
+  email: inviteToken && typeof route.query.email === 'string' ? route.query.email : '',
   password: '',
   confirmPassword: '',
   language_id: null,
@@ -325,6 +331,7 @@ const handleRegister = async () => {
       password: form.value.password,
       native_language_id: form.value.language_id,
       preferred_language_id: form.value.language_id,
+      ...(inviteToken && { invitation_token: inviteToken }),
     });
 
     // Mostrar diálogo de éxito
@@ -343,10 +350,18 @@ const handleRegister = async () => {
   }
 };
 
+const goToRedirect = (redirect) => {
+  // El panel de control (/admin) es otra app: se entra con una carga completa
+  if (typeof redirect === 'string' && /^\/admin(\/|$)/.test(redirect)) {
+    window.location.href = redirect;
+    return;
+  }
+  router.push(redirect ? { path: redirect } : { name: 'home' });
+};
+
 const goToHome = () => {
   successDialog.value = false;
-  const redirect = router.currentRoute.value.query.redirect;
-  router.push(redirect ? { path: redirect } : { name: 'home' });
+  goToRedirect(router.currentRoute.value.query.redirect);
 };
 
 const fetchLanguages = async () => {

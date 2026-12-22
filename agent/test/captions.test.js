@@ -24,7 +24,7 @@ test('requestedLanguages: solo los idiomas ofrecidos, sin repetir', () => {
     { attributes: { captions_language: 'fr' } },
     { attributes: { captions_language: 'fr' } },
     { attributes: { captions_language: 'zh-Hans' } },
-    { attributes: { captions_language: 'pt' } },
+    { attributes: { captions_language: 'ko' } },
     { attributes: {} },
   ]);
   assert.deepEqual([...languages].sort(), ['fr', 'zh']);

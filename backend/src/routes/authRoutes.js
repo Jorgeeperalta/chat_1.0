@@ -16,6 +16,7 @@ const { generateToken, generateRefreshToken } = require('../middleware/authMiddl
 const authMiddleware = require('../middleware/authMiddleware');
 const rateLimit = require('express-rate-limit');
 const passwordResetService = require('../services/passwordResetService');
+const organizationService = require('../services/organizationService');
 
 /**
  * @route POST /api/auth/register
@@ -125,6 +126,12 @@ router.post(
 
       logger.info(`👤 Nuevo usuario registrado: ${username} (ID: ${user.id})`);
 
+      // Vino por una invitación: si el correo coincide, entra directo a la organización
+      if (req.body.invitation_token) {
+        const result = await organizationService.acceptInvitation(req.body.invitation_token, user);
+        if (!result.ok) logger.warn(`⚠️ Registro ${user.id}: no se aplicó la invitación (${result.error})`);
+      }
+
       res.status(201).json({
         success: true,
         user: {
@@ -139,6 +146,9 @@ router.post(
           voice_gender: user.voice_gender,
           account_type: user.account_type,
           subtitle_language: user.subtitle_language,
+          role: user.role,
+          organization_id: user.organization_id,
+          plan_id: user.plan_id,
           status: user.status,
           created_at: user.created_at,
         },
@@ -246,6 +256,9 @@ router.post(
           voice_gender: user.voice_gender,
           account_type: user.account_type,
           subtitle_language: user.subtitle_language,
+          role: user.role,
+          organization_id: user.organization_id,
+          plan_id: user.plan_id,
           status: 'online',
         },
         tokens: {

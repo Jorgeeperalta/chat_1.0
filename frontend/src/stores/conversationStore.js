@@ -5,8 +5,9 @@
  */
 
 import { defineStore } from 'pinia';
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import api from '@/services/api';
+import { closeConversationNotifications, setUnreadBadge } from '@/services/pushNotifications';
 import { useAuthStore } from './authStore';
 import { useUserStore } from './userStore';
 
@@ -111,6 +112,9 @@ export const useConversationStore = defineStore('conversation', () => {
   const unreadCount = computed(() => {
     return conversations.value.reduce((sum, c) => sum + (c.unread_count || 0), 0);
   });
+
+  // Número del ícono de la app = total sin leer (se borra al llegar a 0)
+  watch(unreadCount, (count) => setUnreadBadge(count), { immediate: true });
   
   const archivedConversations = computed(() => {
     return conversations.value.filter(c => c.is_archived);
@@ -436,6 +440,16 @@ export const useConversationStore = defineStore('conversation', () => {
    */
   const markAsRead = (conversationId) => {
     updateConversation(conversationId, { unread_count: 0 });
+    // Si queda la notificación del sistema, queda el badge del ícono
+    closeConversationNotifications(conversationId);
+  };
+
+  /**
+   * Evento 'conversation_read': el usuario leyó un chat en este u otro dispositivo
+   * @param {{conversationId: number, unreadTotal: number}} data
+   */
+  const handleConversationRead = ({ conversationId }) => {
+    markAsRead(conversationId);
   };
 
   /**
@@ -635,6 +649,7 @@ export const useConversationStore = defineStore('conversation', () => {
     handleUserStatusChanged,
     handleUserProfileUpdated,
     markAsRead,
+    handleConversationRead,
     toggleArchive,
     togglePin,
     toggleMute,

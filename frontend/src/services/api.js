@@ -68,6 +68,9 @@ api.interceptors.response.use(
       }
     }
     
+    // Pedidos en segundo plano ({ silent: true }): el que llama maneja el error, sin avisos
+    if (error.config?.silent) return Promise.reject(error);
+
     // Manejar otros errores
     if (error.response) {
       const status = error.response.status;

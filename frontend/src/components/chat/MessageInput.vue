@@ -239,6 +239,7 @@
 </template>
 
 <script setup>
+import { getSupportedAudioMimeType } from '@/utils/audioRecording';
 import { ref, computed, onMounted, onUnmounted, inject, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useUserStore } from '@/stores/userStore';
@@ -348,13 +349,6 @@ let discardRecording = false;
 let isStartingRecording = false;
 let stopRequestedWhileStarting = false;
 
-// Formatos de grabación en orden de preferencia
-const AUDIO_MIME_CANDIDATES = [
-  'audio/webm;codecs=opus',
-  'audio/webm',
-  'audio/ogg;codecs=opus',
-  'audio/mp4',
-];
 const MIN_RECORDING_MS = 700;
 const MAX_RECORDING_SECONDS = parseInt(import.meta.env.VITE_MAX_AUDIO_DURATION, 10) || 300;
 
@@ -625,16 +619,6 @@ const toggleRecording = async () => {
   } else {
     await startRecording();
   }
-};
-
-/**
- * Elige un formato de grabación soportado por el navegador
- * (Chrome/Firefox: webm/ogg con opus; Safari: mp4/aac)
- * @returns {string} Tipo MIME o '' para usar el predeterminado del navegador
- */
-const getSupportedAudioMimeType = () => {
-  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
-  return AUDIO_MIME_CANDIDATES.find(type => MediaRecorder.isTypeSupported(type)) || '';
 };
 
 const startRecording = async () => {

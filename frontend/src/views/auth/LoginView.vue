@@ -190,6 +190,11 @@ const handleLogin = async () => {
 
     // Redirigir al home o a la ruta guardada
     const redirect = router.currentRoute.value.query.redirect;
+    // El panel de control (/admin) es otra app: se entra con una carga completa
+    if (typeof redirect === 'string' && /^\/admin(\/|$)/.test(redirect)) {
+      window.location.href = redirect;
+      return;
+    }
     router.push(redirect ? { path: redirect } : { name: 'home' });
   } catch (error) {
     console.error('Error al iniciar sesión:', error);

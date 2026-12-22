@@ -119,3 +119,28 @@ export const listenForNotificationClicks = (router) => {
     if (url.origin === window.location.origin) router.push(url.pathname + url.search);
   });
 };
+
+/**
+ * Borra la notificación de un chat que se acaba de leer. En Android el punto/número del
+ * ícono sale de las notificaciones mostradas: si queda la notificación, queda el badge.
+ * @param {number|string} conversationId
+ */
+export const closeConversationNotifications = async (conversationId) => {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const notifications = await registration?.getNotifications({ tag: `conversation-${conversationId}` });
+    notifications?.forEach(notification => notification.close());
+  } catch { /* sin service worker (desarrollo) o sin permiso */ }
+};
+
+/**
+ * Número del ícono de la app: el total de mensajes sin leer (0 lo borra)
+ * @param {number} count
+ */
+export const setUnreadBadge = async (count) => {
+  try {
+    if (count > 0) await navigator.setAppBadge?.(count);
+    else await navigator.clearAppBadge?.();
+  } catch { /* el sistema no admite número en el ícono */ }
+};

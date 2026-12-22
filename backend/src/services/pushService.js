@@ -57,12 +57,35 @@ const isAppVisible = async (io, userId) => {
   return sockets.some(socket => socket.data.visible !== false);
 };
 
+// Safari (iPhone/Mac) da de baja la suscripción si llega un push que no muestra una notificación:
+// a esos dispositivos no se les manda el aviso de "leído"
+const isAppleEndpoint = (endpoint) => {
+  try { return new URL(endpoint).host.endsWith('push.apple.com'); } catch { return false; }
+};
+
+// Chats con una notificación push mostrada y todavía sin leer ("userId:conversationId").
+// En memoria: si el servidor se reinicia, a lo sumo queda una notificación sin borrar.
+const pendingNotifications = new Set();
+const pendingKey = (userId, conversationId) => `${userId}:${conversationId}`;
+
+/**
+ * Total de mensajes sin leer de un usuario (el número del ícono de la app)
+ * @returns {Promise<number>}
+ */
+const unreadTotal = async (userId) => {
+  const total = await models.UserConversation.sum('unread_count', { where: { user_id: userId, left_at: null } });
+  return Number(total) || 0;
+};
+
 /**
  * Envía una notificación a todos los dispositivos de un usuario.
  * Borra las suscripciones que el navegador dio de baja (respuestas 404/410).
+ * @param {Object} [options]
+ * @param {boolean} [options.skipApple] - No enviar a Safari (avisos que no muestran notificación)
  */
-const sendToUser = async (userId, payload) => {
-  const subscriptions = await models.PushSubscription.findAll({ where: { user_id: userId } });
+const sendToUser = async (userId, payload, { skipApple = false } = {}) => {
+  let subscriptions = await models.PushSubscription.findAll({ where: { user_id: userId } });
+  if (skipApple) subscriptions = subscriptions.filter(subscription => !isAppleEndpoint(subscription.endpoint));
 
   await Promise.all(subscriptions.map(async (subscription) => {
     try {
@@ -116,6 +139,7 @@ const notifyNewMessage = async ({ io, message }) => {
   for (const userId of recipientIds) {
     if (await isAppVisible(io, userId)) continue;
 
+    pendingNotifications.add(pendingKey(userId, conversationId));
     const preferences = await models.UserPreference.findOne({
       where: { user_id: userId },
       attributes: ['notification_sound', 'notification_vibration'],
@@ -133,6 +157,8 @@ const notifyNewMessage = async ({ io, message }) => {
       tag: `conversation-${conversationId}`,
       url: `/chat/${conversationId}`,
       conversationId,
+      // Número del ícono de la app
+      unreadTotal: await unreadTotal(userId),
       silent: preferences?.notification_sound === false,
       vibrate: preferences?.notification_vibration === false ? [] : [200, 100, 200],
     });
@@ -165,16 +191,65 @@ const notifyIncomingCall = async ({ io, caller, conversation, recipientIds }) =>
   const callerName = displayName(caller);
   for (const userId of recipientIds) {
     if (await isAppVisible(io, userId)) continue;
+    const preferences = await models.UserPreference.findOne({
+      where: { user_id: userId },
+      attributes: ['notification_sound', 'notification_vibration'],
+    });
     await sendToUser(userId, {
       title: conversation.type === 'group' ? conversation.name : callerName,
       kind: 'call',
       sender: conversation.type === 'group' ? callerName : null,
       tag: `call-${conversation.id}`,
-      url: `/call/${conversation.id}?join=1`,
+      // from=push: la app muestra primero Aceptar/Rechazar (ese toque habilita el audio)
+      url: `/call/${conversation.id}?join=1&from=push`,
       conversationId: conversation.id,
-      vibrate: [400, 200, 400, 200, 400],
+      // Respeta "sin sonido" / "sin vibración" de la configuración de la app
+      silent: preferences?.notification_sound === false,
+      vibrate: preferences?.notification_vibration === false ? [] : [400, 200, 400, 200, 400],
     });
   }
+};
+
+/**
+ * La llamada terminó sin que la atiendan: reemplaza la notificación que sonaba
+ * (mismo tag) por "llamada perdida", sin sonido
+ */
+const notifyMissedCall = async ({ caller, conversation, recipientIds }) => {
+  if (!enabled) return;
+  const callerName = displayName(caller);
+  for (const userId of recipientIds) {
+    await sendToUser(userId, {
+      title: conversation.type === 'group' ? conversation.name : callerName,
+      kind: 'missed_call',
+      sender: conversation.type === 'group' ? callerName : null,
+      tag: `call-${conversation.id}`,
+      url: `/chat/${conversation.id}`,
+      conversationId: conversation.id,
+      silent: true,
+      vibrate: [],
+    });
+  }
+};
+
+const notifyMissedCallInBackground = (params) => {
+  setImmediate(() => {
+    notifyMissedCall(params).catch(error =>
+      logger.warn(`⚠️ Error al avisar la llamada perdida por push: ${error.message}`)
+    );
+  });
+};
+
+/**
+ * Atendió o rechazó en un dispositivo: los demás (con la app cerrada) borran la notificación
+ * de la llamada. No a Safari: da de baja la suscripción si un push no muestra nada.
+ */
+const closeCallNotificationInBackground = (userId, conversationId) => {
+  if (!enabled) return;
+  setImmediate(() => {
+    sendToUser(userId, { type: 'close', tag: `call-${conversationId}` }, { skipApple: true }).catch(error =>
+      logger.warn(`⚠️ Error al cerrar la notificación de llamada: ${error.message}`)
+    );
+  });
 };
 
 const notifyIncomingCallInBackground = (params) => {
@@ -185,10 +260,41 @@ const notifyIncomingCallInBackground = (params) => {
   });
 };
 
+/**
+ * El usuario leyó un chat (en cualquier dispositivo): los demás dispositivos borran la
+ * notificación de ese chat y actualizan el número del ícono, aunque tengan la app cerrada.
+ * Solo si ese chat tenía una notificación mostrada, para no mandar pushes de más.
+ * @param {number} userId
+ * @param {number} conversationId
+ * @param {number} total - Mensajes sin leer que le quedan
+ */
+const notifyConversationRead = async (userId, conversationId, total) => {
+  if (!enabled || !pendingNotifications.delete(pendingKey(userId, conversationId))) return;
+  await sendToUser(userId, {
+    type: 'read',
+    tag: `conversation-${conversationId}`,
+    conversationId: Number(conversationId),
+    unreadTotal: total,
+  }, { skipApple: true });
+};
+
+const notifyConversationReadInBackground = (userId, conversationId, total) => {
+  setImmediate(() => {
+    notifyConversationRead(userId, conversationId, total).catch(error =>
+      logger.warn(`⚠️ Error al avisar la lectura por push: ${error.message}`)
+    );
+  });
+};
+
 module.exports = {
   isEnabled,
+  unreadTotal,
+  notifyConversationRead,
+  notifyConversationReadInBackground,
   getPublicKey,
   notifyNewMessage,
   notifyNewMessageInBackground,
   notifyIncomingCallInBackground,
+  notifyMissedCallInBackground,
+  closeCallNotificationInBackground,
 };

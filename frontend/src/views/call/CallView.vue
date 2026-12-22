@@ -3,6 +3,8 @@
  * @description Videollamada de una conversación: grilla de participantes, subtítulos traducidos
  * y controles (micrófono, cámara, pantalla compartida, subtítulos, idioma y colgar).
  * ?join=1 al sumarse a una llamada en curso (no vuelve a sonarle a los demás).
+ * ?from=push abierta desde la notificación: primero Aceptar/Rechazar. Ese toque es el que el
+ * navegador exige para reproducir audio; sin él la llamada conectaba pero sin sonido.
  -->
 
 <template>
@@ -16,8 +18,27 @@
       </div>
     </header>
 
+    <!-- Abierta desde la notificación: llamada entrante (el toque en Aceptar habilita el audio) -->
+    <div v-if="phase === 'ringing'" class="call-center call-ringing">
+      <v-avatar size="96" color="primary" class="call-ringing__avatar mb-4">
+        <v-icon icon="mdi-video" size="44" />
+      </v-avatar>
+      <p class="text-h6">{{ title }}</p>
+      <p class="text-body-2 call-ringing__subtitle mb-8">{{ $t('call.incoming') }}</p>
+      <div class="d-flex justify-center ga-10">
+        <div class="text-center">
+          <v-btn icon="mdi-phone-hangup" color="error" size="x-large" :aria-label="$t('call.decline')" @click="declineFromPush" />
+          <div class="text-caption mt-2">{{ $t('call.decline') }}</div>
+        </div>
+        <div class="text-center">
+          <v-btn icon="mdi-video" color="success" size="x-large" :aria-label="$t('call.accept')" @click="acceptFromPush" />
+          <div class="text-caption mt-2">{{ $t('call.accept') }}</div>
+        </div>
+      </div>
+    </div>
+
     <!-- Conectando / error -->
-    <div v-if="phase !== 'in-call'" class="call-center">
+    <div v-else-if="phase !== 'in-call'" class="call-center">
       <template v-if="phase === 'error'">
         <v-icon icon="mdi-video-off-outline" size="48" color="white" />
         <p class="mt-3">{{ errorText }}</p>
@@ -45,16 +66,13 @@
 
     <SubtitlesOverlay :room="room" :language="subtitleLanguage" :enabled="subtitlesOn && phase === 'in-call'" />
 
-    <!-- El navegador bloqueó el audio hasta que se toque la pantalla -->
-    <v-btn
-      v-if="audioBlocked && phase === 'in-call'"
-      class="call-audio-unlock"
-      color="warning"
-      prepend-icon="mdi-volume-high"
-      @click="startAudio"
-    >
-      {{ $t('call.enableAudio') }}
-    </v-btn>
+    <!-- El navegador bloqueó el audio hasta que se toque la pantalla: aviso grande, imposible de pasar por alto -->
+    <div v-if="audioBlocked && phase === 'in-call'" class="call-audio-unlock" @click="startAudio">
+      <v-btn color="warning" size="x-large" prepend-icon="mdi-volume-high" @click.stop="startAudio">
+        {{ $t('call.enableAudio') }}
+      </v-btn>
+      <p class="mt-3 text-body-2">{{ $t('call.audioBlockedHint') }}</p>
+    </div>
 
     <!-- Controles -->
     <footer v-if="phase === 'in-call'" ref="controlsEl" class="call-controls">
@@ -117,6 +135,19 @@
     <v-snackbar v-model="mediaWarning" color="warning" timeout="6000" location="top">
       {{ $t('call.mediaError') }}
     </v-snackbar>
+
+    <!-- Conectado pero sin micrófono publicado: nadie te escucha -->
+    <v-snackbar :model-value="micPublishFailed && phase === 'in-call'" color="error" timeout="-1" location="top">
+      {{ $t('call.micFailed') }}
+      <template #actions>
+        <v-btn variant="text" @click="retryMicrophone">{{ $t('call.retry') }}</v-btn>
+      </template>
+    </v-snackbar>
+
+    <!-- Rechazaron mi llamada -->
+    <v-snackbar v-model="declinedNotice" color="grey-darken-3" timeout="5000" location="top">
+      {{ declinedText }}
+    </v-snackbar>
   </div>
 </template>
 
@@ -131,7 +162,7 @@ import { useCallStore } from '@/stores/callStore';
 import { useLiveKitRoom, Track } from '@/composables/useLiveKitRoom';
 import ParticipantTile from '@/components/call/ParticipantTile.vue';
 import SubtitlesOverlay from '@/components/call/SubtitlesOverlay.vue';
-import { getConversationTitle } from '@/utils/conversationDisplay';
+import { getConversationTitle, getUserDisplayName } from '@/utils/conversationDisplay';
 
 const props = defineProps({
   conversationId: { type: [String, Number], required: true },
@@ -139,12 +170,16 @@ const props = defineProps({
 
 // Cada idioma con su propio nombre (así se reconoce aunque la app esté en otro idioma)
 const SUBTITLE_LANGUAGES = [
+  // Los mismos idiomas que ofrece el registro (debe coincidir con backend y agente)
   { code: 'es', name: 'Español' },
   { code: 'en', name: 'English' },
+  { code: 'pt', name: 'Português' },
   { code: 'fr', name: 'Français' },
   { code: 'it', name: 'Italiano' },
   { code: 'de', name: 'Deutsch' },
+  { code: 'ru', name: 'Русский' },
   { code: 'zh', name: '中文' },
+  { code: 'ja', name: '日本語' },
 ];
 const CAPTIONS_LANGUAGE_ATTRIBUTE = 'captions_language';
 const SUBTITLES_KEY = 'chat_app_subtitles_on';
@@ -158,11 +193,14 @@ const callStore = useCallStore();
 
 const {
   room, state, error, mediaError, participants, activeSpeakers, revision,
-  micEnabled, cameraEnabled, screenSharing, audioBlocked,
-  connect, leave, toggleMicrophone, toggleCamera, toggleScreenShare, startAudio,
+  micEnabled, cameraEnabled, screenSharing, audioBlocked, micPublishFailed,
+  connect, leave, toggleMicrophone, toggleCamera, toggleScreenShare, startAudio, retryMicrophone,
 } = useLiveKitRoom();
 
-const phase = ref('connecting'); // connecting | in-call | error
+// ringing: abierta desde la notificación, esperando Aceptar/Rechazar
+const phase = ref(route.query.from === 'push' ? 'ringing' : 'connecting'); // ringing | connecting | in-call | error
+const declinedNotice = ref(false);
+const declinedText = ref('');
 const errorText = ref('');
 const subtitleLanguage = ref(authStore.user?.subtitle_language || 'es');
 const subtitlesOn = ref((() => {
@@ -223,6 +261,8 @@ const join = async () => {
     subtitleLanguage.value = data.subtitleLanguage || subtitleLanguage.value;
     await connect(data.url, data.token);
     phase.value = 'in-call';
+    // Si hubo un toque (Aceptar / Unirse), se aprovecha para habilitar el audio ya mismo
+    if (audioBlocked.value) await startAudio().catch(() => {});
   } catch (joinError) {
     const status = joinError.response?.status;
     errorText.value = status === 503 ? t('call.notConfigured')
@@ -256,17 +296,69 @@ const changeSubtitleLanguage = async (code) => {
   }
 };
 
+// Si soy quien llama y todavía le sonaba a alguien, se corta el timbre en todos lados
+// (el servidor no hace nada si no era quien llamó)
+const cancelRinging = () => {
+  api.post(`/api/rooms/${Number(props.conversationId)}/cancel`, {}, { silent: true }).catch(() => {});
+};
+
 const hangUp = async () => {
+  cancelRinging();
   await leave();
   router.replace(chatRoute());
 };
+
+/**
+ * Habilita el audio dentro del toque del usuario (el navegador lo exige): un AudioContext
+ * reanudado y un audio silencioso. Después LiveKit ya puede reproducir a los demás.
+ */
+const unlockAudio = () => {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) {
+      const context = new AudioContextClass();
+      context.resume?.().finally(() => setTimeout(() => context.close?.().catch(() => {}), 1000));
+    }
+    const silent = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
+    silent.play().catch(() => {});
+  } catch { /* sin audio */ }
+};
+
+const acceptFromPush = () => {
+  unlockAudio();
+  phase.value = 'connecting';
+  join();
+};
+
+const declineFromPush = async () => {
+  await callStore.decline(Number(props.conversationId));
+  router.replace(chatRoute());
+};
+
+// Me rechazaron: aviso; en un chat privado sin nadie más en la sala, la llamada termina
+watch(() => callStore.declined, async (data) => {
+  if (!data || Number(data.conversationId) !== Number(props.conversationId)) return;
+  declinedText.value = t('call.declinedBy', { name: getUserDisplayName(data.user) });
+  declinedNotice.value = true;
+  const alone = participants.value.length <= 1;
+  if (data.everyoneDeclined && alone && conversation.value?.type !== 'group') {
+    setTimeout(async () => {
+      if (participants.value.length > 1) return;
+      await leave();
+      router.replace(chatRoute());
+    }, 2000);
+  }
+});
 
 onMounted(() => {
   callStore.dismiss(Number(props.conversationId));
   // Abierta directo (aviso o notificación): sin la lista de chats no hay nombre para el título
   if (!conversation.value) conversationStore.fetchConversations().catch(() => {});
-  join();
+  if (phase.value !== 'ringing') join();
 });
+
+// Salir de la pantalla sin colgar (atrás del navegador): también corta el timbre
+onBeforeUnmount(cancelRinging);
 </script>
 
 <style lang="scss" scoped>
@@ -346,10 +438,29 @@ onMounted(() => {
 
 .call-audio-unlock {
   position: absolute;
-  top: 72px;
-  left: 50%;
-  z-index: 4;
-  transform: translateX(-50%);
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  background: rgba(10, 12, 18, 0.72);
+  cursor: pointer;
+}
+
+.call-ringing__avatar {
+  animation: call-ring 1.2s ease-in-out infinite;
+}
+
+.call-ringing__subtitle {
+  opacity: 0.75;
+}
+
+@keyframes call-ring {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.5); }
+  50% { box-shadow: 0 0 0 18px rgba(76, 175, 80, 0); }
 }
 
 // Centrada con margin auto: con left:50% el navegador le da solo la mitad del ancho

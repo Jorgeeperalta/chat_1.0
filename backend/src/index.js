@@ -30,6 +30,9 @@ const pushRoutes = require('./routes/pushRoutes');
 const documentRoutes = require('./routes/documentRoutes');
 const mailService = require('./services/mailService');
 const callRoutes = require('./routes/callRoutes');
+const learnRoutes = require('./routes/learnRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const invitationRoutes = require('./routes/invitationRoutes');
 const livekitService = require('./services/livekitService');
 
 // Importar middleware
@@ -158,10 +161,15 @@ app.use('/api/messages', authMiddleware.verifyToken, messageRoutes);
 app.use('/api/upload', authMiddleware.verifyToken, uploadRoutes);
 app.use('/api/push', authMiddleware.verifyToken, pushRoutes);
 app.use('/api/documents', authMiddleware.verifyToken, documentRoutes);
+// Sala "Aprender" (práctica de idioma personal)
+app.use('/api/learn', authMiddleware.verifyToken, learnRoutes);
 // Videollamadas
 app.use('/api/rooms', authMiddleware.verifyToken, callRoutes.roomsRouter);
 app.use('/api/livekit', authMiddleware.verifyToken, callRoutes.livekitRouter);
 app.use('/api/user', authMiddleware.verifyToken, callRoutes.userRouter);
+// Panel de control (superadmin y responsables de organización) e invitaciones
+app.use('/api/admin', authMiddleware.verifyToken, adminRoutes);
+app.use('/api/invitations', invitationRoutes);
 
 // Frontend compilado (producción): se sirve desde el mismo servidor, así la app,
 // la API y Socket.io comparten origen y no hace falta CORS.
@@ -182,8 +190,19 @@ if (require('fs').existsSync(frontendIndex)) {
     },
   }));
 
+  // Panel de control (React, compilado en public/admin): sus rutas devuelven su propio index.html
+  const adminIndex = path.join(frontendDir, 'admin', 'index.html');
+  if (require('fs').existsSync(adminIndex)) {
+    app.get(/^\/admin(\/.*)?$/, (req, res, next) => {
+      // Los archivos del panel (admin/assets/...) los sirve express.static de arriba
+      if (/\.[a-z0-9]+$/i.test(req.path)) return next();
+      res.set('Cache-Control', 'no-cache');
+      res.sendFile(adminIndex);
+    });
+  }
+
   // Rutas del SPA (vue-router con history): cualquier GET que no sea API devuelve index.html
-  app.get(/^\/(?!api\/|uploads\/|socket\.io\/|health$).*/, (req, res) => {
+  app.get(/^\/(?!api\/|uploads\/|socket\.io\/|health$|admin(\/|$)).*/, (req, res) => {
     res.set('Cache-Control', 'no-cache');
     res.sendFile(frontendIndex);
   });

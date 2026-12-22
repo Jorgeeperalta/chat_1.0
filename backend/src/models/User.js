@@ -134,6 +134,25 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: null,
         field: 'voice_gender',
       },
+      // Panel de control: superadmin (todo) u org_admin (solo su organización)
+      role: {
+        type: DataTypes.ENUM('user', 'org_admin', 'superadmin'),
+        allowNull: false,
+        defaultValue: 'user',
+      },
+      // Plan individual (NULL = el plan por defecto). Si pertenece a una organización, rige el de ella.
+      plan_id: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        defaultValue: null,
+        field: 'plan_id',
+      },
+      organization_id: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        defaultValue: null,
+        field: 'organization_id',
+      },
       // Idioma de los subtítulos en las videollamadas (null = el de la cuenta, si está disponible)
       subtitle_language: {
         type: DataTypes.ENUM('es', 'en', 'fr', 'it', 'de', 'zh'),

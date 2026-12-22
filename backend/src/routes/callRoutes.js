@@ -2,19 +2,20 @@
  * @file Rutas de Videollamadas
  * @description
  *  POST  /api/rooms              crea (o reutiliza) la sala de una conversación y avisa a los demás
+ *  POST  /api/rooms/:id/decline  rechazar la llamada que está sonando
+ *  POST  /api/rooms/:id/cancel   quien llama cortó (corta el timbre en todos lados)
  *  POST  /api/livekit/token      token de acceso a una sala (solo integrantes de la conversación)
  *  PATCH /api/user/preferences   idioma de los subtítulos (es/en/fr/it/de/zh)
  * Las tres se montan con authMiddleware.verifyToken (ver index.js).
  */
 
 const express = require('express');
-const { body, validationResult } = require('express-validator');
+const { body, param, validationResult } = require('express-validator');
 const config = require('../config');
 const logger = require('../utils/logger');
 const { models } = require('../models');
 const livekitService = require('../services/livekitService');
-const pushService = require('../services/pushService');
-const { userRoom } = require('../utils/socketRooms');
+const callRingService = require('../services/callRingService');
 
 const validate = (req, res) => {
   const errors = validationResult(req);
@@ -100,15 +101,57 @@ roomsRouter.post(
           avatar_url: caller.avatar_url,
         },
       };
-      if (notify) for (const userId of recipientIds) io?.to(userRoom(userId)).emit('call_started', invite);
+      // Suena en la app (si está abierta) y por push (si no), hasta que atiendan, rechacen o corte
       if (notify && conversation) {
-        pushService.notifyIncomingCallInBackground({ io, caller, conversation, recipientIds });
+        callRingService.startRinging({ io, caller, conversation, recipientIds, invite });
       }
 
       logger.info(`📹 Videollamada en ${roomName} iniciada por el usuario ${req.userId}`);
       res.status(201).json({ success: true, ...room });
     } catch (error) {
       logger.error(`❌ Error al crear la sala de videollamada: ${error.message}`);
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/rooms/:conversationId/decline
+ * @description Rechaza la llamada que le está sonando: deja de sonar en todos sus dispositivos
+ * y quien llama se entera
+ */
+roomsRouter.post(
+  '/:conversationId/decline',
+  [param('conversationId').isInt({ min: 1 }).toInt()],
+  async (req, res, next) => {
+    try {
+      if (!validate(req, res)) return;
+      const { conversationId } = req.params;
+      if (!(await models.UserConversation.isMember(req.userId, conversationId))) return notMember(res);
+      const declined = callRingService.declined(req.app.get('io'), conversationId, req.user);
+      res.json({ success: true, declined });
+    } catch (error) {
+      logger.error(`❌ Error al rechazar la videollamada: ${error.message}`);
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/rooms/:conversationId/cancel
+ * @description Quien llama cortó o salió de la pantalla: si todavía sonaba, se corta el timbre
+ * en todos lados y queda el aviso de llamada perdida. Si no era quien llama, no hace nada.
+ */
+roomsRouter.post(
+  '/:conversationId/cancel',
+  [param('conversationId').isInt({ min: 1 }).toInt()],
+  async (req, res, next) => {
+    try {
+      if (!validate(req, res)) return;
+      const cancelled = callRingService.cancelled(req.app.get('io'), req.params.conversationId, req.userId);
+      res.json({ success: true, cancelled });
+    } catch (error) {
+      logger.error(`❌ Error al cortar la videollamada: ${error.message}`);
       next(error);
     }
   }
@@ -143,6 +186,9 @@ livekitRouter.post(
         attributes: ['id', 'username', 'first_name', 'last_name', 'avatar_url', 'subtitle_language'],
         include: [{ model: models.Language, as: 'preferredLanguage', attributes: ['code'] }],
       });
+
+      // Entra a la llamada: deja de sonarle en sus otros dispositivos
+      callRingService.answered(req.app.get('io'), conversationId, req.userId);
 
       res.json({
         success: true,

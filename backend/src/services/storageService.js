@@ -153,6 +153,23 @@ class StorageService {
    * @param {string} url - URL del archivo
    * @returns {Promise<boolean>}
    */
+  /**
+   * Lee un archivo guardado en uploads/ a partir de su URL ("/uploads/audio/x.webm").
+   * No sale de la carpeta uploads/.
+   * @param {string} url
+   * @returns {Promise<Buffer|null>} null si no existe o la URL no es de uploads/
+   */
+  async readLocalFile(url) {
+    const uploadsDir = path.resolve(this.localConfig.uploadsDir);
+    const filePath = path.resolve(uploadsDir, String(url).replace(/^\/uploads\//, ''));
+    if (!String(url).startsWith('/uploads/') || !filePath.startsWith(uploadsDir + path.sep)) return null;
+    try {
+      return await fs.readFile(filePath);
+    } catch {
+      return null;
+    }
+  }
+
   async deleteFileLocal(url) {
     try {
       // Convertir URL a path local. Solo se borra dentro de uploads/: una URL como

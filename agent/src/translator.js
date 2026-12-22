@@ -6,16 +6,20 @@
  * Las frases repetidas ("sí", "ok", "¿me escuchan?") se sirven de un caché en memoria.
  */
 
-export const SUBTITLE_LANGUAGES = ['es', 'en', 'fr', 'it', 'de', 'zh'];
+// Los mismos idiomas que ofrece el registro (debe coincidir con el backend y CallView.vue)
+export const SUBTITLE_LANGUAGES = ['es', 'en', 'pt', 'fr', 'it', 'de', 'ru', 'zh', 'ja'];
 
 // Nombres para el prompt (en español, como pide el prompt del sistema)
 const LANGUAGE_NAMES = {
   es: 'español',
   en: 'inglés',
+  pt: 'portugués',
   fr: 'francés',
   it: 'italiano',
   de: 'alemán',
+  ru: 'ruso',
   zh: 'chino simplificado',
+  ja: 'japonés',
 };
 
 /** "en-US", "zh-Hans", "pt_BR" -> "en", "zh", "pt" */

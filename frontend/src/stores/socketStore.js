@@ -189,6 +189,13 @@ export const useSocketStore = defineStore('socket', () => {
       useCallStore().receiveInvite(data);
     });
 
+    // El timbre se corta en todos lados: quien llama cortó o nadie atendió
+    socket.value.on('call_ended', (data) => useCallStore().handleCallEnded(data));
+    // La atendí o rechacé en otro dispositivo
+    socket.value.on('call_dismissed', (data) => useCallStore().handleCallDismissed(data));
+    // Alguien rechazó mi llamada
+    socket.value.on('call_declined', (data) => useCallStore().handleCallDeclined(data));
+
     socket.value.on('message_transcribed', (data) => {
       chatStore.applyTranscription(data);
     });
@@ -261,6 +268,11 @@ export const useSocketStore = defineStore('socket', () => {
     // Evento: a alguien le llegaron o vio mensajes (✓✓ / ✓✓ azul)
     socket.value.on('receipts_updated', (data) => {
       chatStore.applyReceipt(data);
+    });
+
+    // Evento: el usuario leyó un chat (en este u otro dispositivo): limpia su contador y badge
+    socket.value.on('conversation_read', (data) => {
+      conversationStore.handleConversationRead(data);
     });
 
     socket.value.on('message_read_receipt', (data) => {

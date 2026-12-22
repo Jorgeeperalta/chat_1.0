@@ -131,6 +131,8 @@ const config = {
     // Notas de voz: transcripción (Voxtral) + traducción + voz sintetizada en el idioma de cada receptor
     voicePipelineEnabled: process.env.VOICE_PIPELINE_ENABLED !== 'false',
     sttModel: process.env.MISTRAL_STT_MODEL || 'voxtral-mini-transcribe-3',
+    // Modo práctica (traducción + guía de pronunciación por frase): pide un modelo más capaz
+    practiceModel: process.env.MISTRAL_PRACTICE_MODEL || 'mistral-medium-latest',
     ttsModel: process.env.MISTRAL_TTS_MODEL || 'voxtral-mini-tts-3-0',
     // Voces propias por idioma y género, p. ej. {"es":{"male":"<id de una voz guardada>"}}
     ttsVoices: parseJson(process.env.MISTRAL_TTS_VOICES, {}),

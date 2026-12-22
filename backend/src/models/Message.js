@@ -118,6 +118,13 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: null,
         field: 'audio_transcription',
       },
+      // Frases de la transcripción con sus tiempos en segundos: [{ start, end, text }] (modo práctica)
+      transcription_segments: {
+        type: DataTypes.JSON,
+        allowNull: true,
+        defaultValue: null,
+        field: 'transcription_segments',
+      },
       audio_transcription_language_id: {
         type: DataTypes.INTEGER,
         allowNull: true,

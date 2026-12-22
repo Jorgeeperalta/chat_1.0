@@ -19,10 +19,12 @@ const LoginView = () => import('@/views/auth/LoginView.vue');
 const RegisterView = () => import('@/views/auth/RegisterView.vue');
 const ForgotPasswordView = () => import('@/views/auth/ForgotPasswordView.vue');
 const ResetPasswordView = () => import('@/views/auth/ResetPasswordView.vue');
+const InviteView = () => import('@/views/auth/InviteView.vue');
 const CallView = () => import('@/views/call/CallView.vue');
 
 // Vistas principales
 const HomeView = () => import('@/views/HomeView.vue');
+const LearnView = () => import('@/views/LearnView.vue');
 const ChatView = () => import('@/views/chat/ChatView.vue');
 const ConversationView = () => import('@/views/chat/ConversationView.vue');
 const NewConversationView = () => import('@/views/chat/NewConversationView.vue');
@@ -64,6 +66,12 @@ const routes = [
         name: 'reset-password',
         component: ResetPasswordView,
       },
+      {
+        // Enlace del correo de invitación a una organización (con o sin sesión)
+        path: 'invite',
+        name: 'invite',
+        component: InviteView,
+      },
     ],
   },
   {
@@ -83,6 +91,13 @@ const routes = [
         path: 'home',
         name: 'home',
         component: HomeView,
+        meta: { requiresAuth: true },
+      },
+      {
+        // Sala Aprender: grabar o escribir algo y practicarlo traducido
+        path: 'aprender',
+        name: 'learn',
+        component: LearnView,
         meta: { requiresAuth: true },
       },
       {
@@ -213,6 +228,7 @@ const setPageTitle = (route) => {
       'login': t('pages.login'),
       'register': t('pages.register'),
       'home': t('pages.home'),
+      'learn': t('learn.title'),
       'chat': t('pages.chat'),
       'conversation': t('pages.conversation'),
       'new-conversation': t('pages.newConversation'),

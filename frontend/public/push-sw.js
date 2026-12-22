@@ -5,17 +5,32 @@
 
 // Textos en el idioma del teléfono (los mismos idiomas que la app)
 const TEXTS = {
-  es: { newMessage: 'Tienes un mensaje nuevo', audio: 'Mensaje de voz', image: 'Foto', video: 'Video', file: 'Archivo', call: 'Videollamada entrante' },
-  en: { newMessage: 'You have a new message', audio: 'Voice message', image: 'Photo', video: 'Video', file: 'File', call: 'Incoming video call' },
-  pt: { newMessage: 'Você tem uma nova mensagem', audio: 'Mensagem de voz', image: 'Foto', video: 'Vídeo', file: 'Arquivo', call: 'Videochamada recebida' },
-  fr: { newMessage: 'Vous avez un nouveau message', audio: 'Message vocal', image: 'Photo', video: 'Vidéo', file: 'Fichier', call: 'Appel vidéo entrant' },
-  de: { newMessage: 'Du hast eine neue Nachricht', audio: 'Sprachnachricht', image: 'Foto', video: 'Video', file: 'Datei', call: 'Eingehender Videoanruf' },
-  it: { newMessage: 'Hai un nuovo messaggio', audio: 'Messaggio vocale', image: 'Foto', video: 'Video', file: 'File', call: 'Videochiamata in arrivo' },
+  es: { newMessage: 'Tienes un mensaje nuevo', audio: 'Mensaje de voz', image: 'Foto', video: 'Video', file: 'Archivo', call: 'Videollamada entrante', missed_call: 'Videollamada perdida' },
+  en: { newMessage: 'You have a new message', audio: 'Voice message', image: 'Photo', video: 'Video', file: 'File', call: 'Incoming video call', missed_call: 'Missed video call' },
+  pt: { newMessage: 'Você tem uma nova mensagem', audio: 'Mensagem de voz', image: 'Foto', video: 'Vídeo', file: 'Arquivo', call: 'Videochamada recebida', missed_call: 'Videochamada perdida' },
+  fr: { newMessage: 'Vous avez un nouveau message', audio: 'Message vocal', image: 'Photo', video: 'Vidéo', file: 'Fichier', call: 'Appel vidéo entrant', missed_call: 'Appel vidéo manqué' },
+  de: { newMessage: 'Du hast eine neue Nachricht', audio: 'Sprachnachricht', image: 'Foto', video: 'Video', file: 'Datei', call: 'Eingehender Videoanruf', missed_call: 'Verpasster Videoanruf' },
+  it: { newMessage: 'Hai un nuovo messaggio', audio: 'Messaggio vocale', image: 'Foto', video: 'Video', file: 'File', call: 'Videochiamata in arrivo', missed_call: 'Videochiamata persa' },
 };
-const ICONS = { audio: '🎤', image: '📷', video: '🎥', file: '📎', call: '📹' };
+const ICONS = { audio: '🎤', image: '📷', video: '🎥', file: '📎', call: '📹', missed_call: '📵' };
 const text = (key) => {
   const language = String(self.navigator?.language || 'en').toLowerCase().split('-')[0];
   return (TEXTS[language] || TEXTS.en)[key];
+};
+
+// Número del ícono de la app (Android, iPhone con la app instalada, escritorio)
+const setBadge = async (count) => {
+  if (typeof count !== 'number') return;
+  try {
+    if (count > 0) await self.navigator.setAppBadge?.(count);
+    else await self.navigator.clearAppBadge?.();
+  } catch { /* el sistema no admite número en el ícono */ }
+};
+
+// Borra las notificaciones mostradas de un chat (con el tag conversation-<id>)
+const closeNotifications = async (tag) => {
+  const notifications = await self.registration.getNotifications(tag ? { tag } : undefined);
+  notifications.forEach(notification => notification.close());
 };
 
 self.addEventListener('push', (event) => {
@@ -24,6 +39,17 @@ self.addEventListener('push', (event) => {
     data = event.data ? event.data.json() : {};
   } catch {
     data = { body: event.data ? event.data.text() : '' };
+  }
+
+  // El chat se leyó en otro dispositivo: borrar su notificación y actualizar el número
+  if (data.type === 'read') {
+    event.waitUntil(Promise.all([closeNotifications(data.tag), setBadge(data.unreadTotal)]));
+    return;
+  }
+  // La llamada se atendió o rechazó en otro dispositivo: borrar su notificación
+  if (data.type === 'close') {
+    event.waitUntil(closeNotifications(data.tag));
+    return;
   }
 
   const title = data.title || 'Converxar';
@@ -45,7 +71,10 @@ self.addEventListener('push', (event) => {
     requireInteraction: data.kind === 'call',
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(title, options),
+    setBadge(data.unreadTotal),
+  ]));
 });
 
 // Al tocar la notificación: abrir (o enfocar) la app en ese chat

@@ -149,6 +149,17 @@ if (models.PushSubscription) {
   models.PushSubscription.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' });
 }
 
+// Panel de control
+if (models.Plan && models.Organization) {
+  models.User.belongsTo(models.Plan, { foreignKey: 'plan_id', as: 'plan', constraints: false });
+  models.User.belongsTo(models.Organization, { foreignKey: 'organization_id', as: 'organization', constraints: false });
+  models.Organization.belongsTo(models.Plan, { foreignKey: 'plan_id', as: 'plan', constraints: false });
+  models.Organization.hasMany(models.User, { foreignKey: 'organization_id', as: 'members', constraints: false });
+  models.Organization.hasMany(models.OrganizationInvitation, { foreignKey: 'organization_id', as: 'invitations', constraints: false });
+  models.OrganizationInvitation.belongsTo(models.Organization, { foreignKey: 'organization_id', as: 'organization', constraints: false });
+  models.AdminAuditLog.belongsTo(models.User, { foreignKey: 'admin_user_id', as: 'admin', constraints: false });
+}
+
 // Relaciones de PasswordResetToken
 if (models.PasswordResetToken) {
   models.PasswordResetToken.belongsTo(models.User, { foreignKey: 'user_id', as: 'user', constraints: false });
@@ -173,12 +184,21 @@ const sync = async (options = {}) => {
 
 /**
  * Aplica los cambios de esquema que el código necesita y que una base existente puede no tener
- * (equivale a migrations/002 a 007). Es idempotente: si ya están, no hace nada.
+ * (equivale a migrations/002 a 010). Es idempotente: si ya están, no hace nada.
  * Así basta con subir el código al hosting, sin correr SQL a mano.
  */
 const ensureSchema = async () => {
   const queryInterface = sequelize.getQueryInterface();
   const messageColumns = await queryInterface.describeTable('messages');
+
+  if (!messageColumns.transcription_segments) {
+    await queryInterface.addColumn('messages', 'transcription_segments', {
+      type: Sequelize.DataTypes.JSON,
+      allowNull: true,
+      defaultValue: null,
+    });
+    console.log('✅ Columna messages.transcription_segments creada');
+  }
 
   if (!messageColumns.reply_to_message_id) {
     await queryInterface.addColumn('messages', 'reply_to_message_id', {
@@ -260,7 +280,79 @@ const ensureSchema = async () => {
   await models.MessageVoiceTranslation.sync();
   await models.PasswordResetToken.sync();
 
+  // Panel de control: roles, planes y organizaciones
+  for (const [column, definition] of [
+    ['role', { type: Sequelize.DataTypes.ENUM('user', 'org_admin', 'superadmin'), allowNull: false, defaultValue: 'user' }],
+    ['plan_id', { type: Sequelize.DataTypes.INTEGER, allowNull: true, defaultValue: null }],
+    ['organization_id', { type: Sequelize.DataTypes.INTEGER, allowNull: true, defaultValue: null }],
+  ]) {
+    if (!userColumns[column]) {
+      await queryInterface.addColumn('users', column, definition);
+      console.log(`✅ Columna users.${column} creada`);
+    }
+  }
+  await models.Plan.sync();
+  await models.Organization.sync();
+  await models.OrganizationInvitation.sync();
+  await models.AdminAuditLog.sync();
+  // Modo práctica de las notas de voz (migrations/009)
+  await models.VoicePractice.sync();
+  await models.PracticeLog.sync();
+  // Sala "Aprender" (migrations/010)
+  await models.LearnItem.sync();
+  await seedPlans();
+  await promoteSuperadmins();
+
   await syncUserLanguages();
+};
+
+/**
+ * Planes iniciales (solo si la tabla está vacía). "Prueba" es el plan por defecto:
+ * sin límites, para todos los usuarios mientras la app está en etapa de prueba.
+ * Los límites y precios de los demás vienen del panel de control original; se editan desde el panel.
+ */
+const seedPlans = async () => {
+  if (await models.Plan.count() > 0) return;
+  await models.Plan.bulkCreate([
+    {
+      code: 'prueba', name: 'Prueba', price_monthly: 0, is_default: true,
+      description: 'Etapa de prueba: uso libre, sin límites.',
+    },
+    {
+      code: 'unitario', name: 'Unitario', price_monthly: 4.99,
+      description: 'Uso personal: profesionales y estudiantes independientes.',
+      monthly_messages: 1500, monthly_text_chars: 300000, monthly_audio_minutes: 45,
+      monthly_ocr_pages: 15, monthly_storage_mb: 512,
+    },
+    {
+      code: 'team', name: 'Team', price_monthly: 24.99,
+      description: 'Uso intensivo: equipos, agencias y docentes.',
+      monthly_messages: 15000, monthly_text_chars: 3000000, monthly_audio_minutes: 400,
+      monthly_ocr_pages: 150, monthly_storage_mb: 5120,
+    },
+    {
+      code: 'empresas', name: 'Empresas', price_monthly: 119.99,
+      description: 'Límites corporativos, con soporte prioritario.',
+      monthly_messages: 80000, monthly_text_chars: 16000000, monthly_audio_minutes: 2000,
+      monthly_ocr_pages: 800, monthly_storage_mb: 51200,
+    },
+  ]);
+  console.log('✅ Planes iniciales creados');
+};
+
+/**
+ * Super administradores: los usuarios de SUPERADMIN_USERNAMES (.env, separados por coma).
+ * Solo asciende; quitar a alguien de la lista no le saca el rol (eso se hace en la base).
+ */
+const promoteSuperadmins = async () => {
+  const usernames = String(process.env.SUPERADMIN_USERNAMES || '')
+    .split(',').map(name => name.trim()).filter(Boolean);
+  if (usernames.length === 0) return;
+  const [count] = await models.User.update(
+    { role: 'superadmin' },
+    { where: { username: usernames, role: { [Sequelize.Op.ne]: 'superadmin' } } }
+  );
+  if (count) console.log(`✅ ${count} usuario(s) con rol superadmin`);
 };
 
 /**

@@ -21,8 +21,9 @@ const {
 const config = require('../config');
 const logger = require('../utils/logger');
 
-// Idiomas de subtítulos que ofrece la app
-const SUBTITLE_LANGUAGES = ['es', 'en', 'fr', 'it', 'de', 'zh'];
+// Idiomas de subtítulos que ofrece la app: los mismos del registro (debe coincidir con el agente
+// y con CallView.vue)
+const SUBTITLE_LANGUAGES = ['es', 'en', 'pt', 'fr', 'it', 'de', 'ru', 'zh', 'ja'];
 
 // Atributo del participante con el idioma de subtítulos que quiere ver (lo lee el agente)
 const CAPTIONS_LANGUAGE_ATTRIBUTE = 'captions_language';
