@@ -15,6 +15,7 @@ const translationService = require('./translationService');
 const storageService = require('./storageService');
 
 const MAX_SEGMENTS = 80;
+const PRACTICE_TIMEOUT_MS = 100 * 1000; // la app espera 2 minutos (Modo práctica y Aprender)
 const AUDIO_TYPES = { webm: 'audio/webm', ogg: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac' };
 
 class PracticeError extends Error {
@@ -105,6 +106,9 @@ const completeSegments = async (messages, expected) => {
     response_format: { type: 'json_object' },
     temperature: 0.2,
     max_tokens: 4000,
+  }, {
+    // Hasta 4000 tokens de JSON: con muchas frases pasa los 30 s del cliente de traducción
+    timeout: PRACTICE_TIMEOUT_MS,
   });
 
   const content = response.data?.choices?.[0]?.message?.content || '{}';

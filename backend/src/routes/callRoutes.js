@@ -16,6 +16,7 @@ const logger = require('../utils/logger');
 const { models } = require('../models');
 const livekitService = require('../services/livekitService');
 const callRingService = require('../services/callRingService');
+const blockService = require('../services/blockService');
 
 const validate = (req, res) => {
   const errors = validationResult(req);
@@ -66,6 +67,14 @@ roomsRouter.post(
       const { conversationId, record = false, notify = true } = req.body;
 
       if (!(await models.UserConversation.isMember(req.userId, conversationId))) return notMember(res);
+
+      // Chat privado con alguien bloqueado (en cualquier dirección): no se llama
+      try {
+        await blockService.assertCanContact(conversationId, req.userId);
+      } catch (error) {
+        if (!(error instanceof blockService.ModerationError)) throw error;
+        return res.status(error.status).json({ error: error.code, message: blockService.BLOCK_MESSAGES[error.code] });
+      }
 
       if (record && !livekitService.isRecordingConfigured()) {
         return res.status(400).json({

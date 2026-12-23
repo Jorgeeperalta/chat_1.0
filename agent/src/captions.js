@@ -7,11 +7,69 @@
  *   ese segmento: la llamada y los demás subtítulos siguen.
  */
 
+import { TrackKind, TrackSource } from '@livekit/rtc-node';
 import { SUBTITLE_LANGUAGES, baseLanguage } from './translator.js';
 
 export const CAPTIONS_TOPIC = 'lk.transcription';
+// Lo que se va diciendo (interims de Deepgram), en el idioma original y sin traducir: mensajes
+// livianos que se pueden perder (el siguiente reemplaza al anterior)
+export const INTERIM_TOPIC = 'converxar.interim';
+// Como mucho un interim cada este tiempo por persona
+export const INTERIM_MIN_INTERVAL_MS = 250;
+
+/**
+ * Decide qué interims se mandan: solo si el texto cambió y pasó el intervalo mínimo.
+ * Uno por persona que habla; se reinicia al cerrar cada frase.
+ */
+export class InterimThrottle {
+  constructor(minIntervalMs = INTERIM_MIN_INTERVAL_MS) {
+    this.minIntervalMs = minIntervalMs;
+    this.reset();
+  }
+
+  reset() {
+    this.lastText = '';
+    this.lastSentAt = -Infinity;
+  }
+
+  /**
+   * @param {string} text
+   * @param {number} [now]
+   * @returns {boolean} true si hay que mandarlo (y lo registra como enviado)
+   */
+  shouldSend(text, now = Date.now()) {
+    if (!text || text === this.lastText) return false;
+    if (now - this.lastSentAt < this.minIntervalMs) return false;
+    this.lastText = text;
+    this.lastSentAt = now;
+    return true;
+  }
+}
+
+/**
+ * Mensaje de un interim (JSON en bytes). segment_id es el mismo que llevará la frase final y
+ * sus traducciones: así el cliente reemplaza la fila en lugar de agregar otra.
+ */
+export const encodeInterim = ({ segmentId, speaker, text, language }) => new TextEncoder().encode(JSON.stringify({
+  type: 'interim',
+  segment_id: segmentId,
+  speaker_identity: speaker.identity,
+  speaker_name: speaker.name || speaker.identity,
+  original_language: language || '',
+  text,
+}));
 // Atributo del participante con el idioma que quiere ver (lo pone el backend en el token)
 export const CAPTIONS_LANGUAGE_ATTRIBUTE = 'captions_language';
+
+/**
+ * ¿Es la voz de la persona? Solo se subtitula el micrófono. El audio de una pantalla compartida
+ * es otra pista del mismo participante: antes reemplazaba la sesión del micrófono (dejaba de
+ * subtitularse a quien compartía) y al dejar de compartir se cortaba del todo.
+ * @param {number} kind - TrackKind de la pista
+ * @param {number|undefined} source - TrackSource de la publicación (desconocida: se la toma como voz)
+ */
+export const isSpeechTrack = (kind, source) => kind === TrackKind.KIND_AUDIO
+  && (source === undefined || source === TrackSource.SOURCE_MICROPHONE || source === TrackSource.SOURCE_UNKNOWN);
 
 /**
  * Idiomas pedidos por los participantes de la sala (solo los ofrecidos por la app)

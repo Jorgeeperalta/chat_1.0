@@ -78,6 +78,7 @@ const MEDIA_PREVIEW = {
   image: ['📷', 'chat.photo'],
   video: ['🎥', 'chat.video'],
   file: ['📎', 'chat.document'],
+  poll: ['📊', 'poll.label'],
 };
 
 /**

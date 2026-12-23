@@ -17,9 +17,12 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { AutoSubscribe, ServerOptions, cli, defineAgent, stt } from '@livekit/agents';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
-import { AudioStream, ParticipantKind, RoomEvent, TrackKind } from '@livekit/rtc-node';
+import { AudioStream, ParticipantKind, RoomEvent } from '@livekit/rtc-node';
 import { SUBTITLE_LANGUAGES, Translator } from './translator.js';
-import { CAPTIONS_LANGUAGE_ATTRIBUTE, CAPTIONS_TOPIC, buildCaptions, requestedLanguages } from './captions.js';
+import {
+  CAPTIONS_LANGUAGE_ATTRIBUTE, CAPTIONS_TOPIC, INTERIM_TOPIC, InterimThrottle,
+  buildCaptions, encodeInterim, isSpeechTrack, requestedLanguages,
+} from './captions.js';
 
 const AGENT_NAME = process.env.LIVEKIT_AGENT_NAME || 'converxar-captions';
 // Un corte del STT se reintenta unas veces; después ese participante queda sin subtítulos
@@ -78,11 +81,23 @@ export default defineAgent({
       return audience;
     };
 
-    const publish = async ({ speaker, trackSid, text, detectedLanguage }) => {
+    const newSegmentId = () => `SG_${randomUUID().slice(0, 12)}`;
+
+    // Lo que se va diciendo, sin traducir, a todos menos a quien habla (no cuesta llamadas al LLM)
+    const publishInterim = ({ speaker, segmentId, text, language }) => {
+      const destinations = humans().map(participant => participant.identity).filter(identity => identity !== speaker.identity);
+      if (!destinations.length) return;
+      room.localParticipant.publishData(encodeInterim({ segmentId, speaker, text, language }), {
+        reliable: false,
+        topic: INTERIM_TOPIC,
+        destination_identities: destinations,
+      }).catch(() => { /* se pierde uno: el siguiente lo reemplaza */ });
+    };
+
+    const publish = async ({ speaker, trackSid, text, detectedLanguage, segmentId = newSegmentId() }) => {
       const audience = audienceByLanguage();
       if (audience.size === 0) return;
       const startedAt = Date.now();
-      const segmentId = `SG_${randomUUID().slice(0, 12)}`;
       const captions = await buildCaptions({
         text,
         detectedLanguage,
@@ -122,15 +137,28 @@ export default defineAgent({
         sttStream.updateInputStream(new AudioStream(track, 16000, 1));
         try {
           for await (const event of sttStream) {
-            if (event.type !== stt.SpeechEventType.FINAL_TRANSCRIPT) continue;
+            const isInterim = event.type === stt.SpeechEventType.INTERIM_TRANSCRIPT;
+            if (!isInterim && event.type !== stt.SpeechEventType.FINAL_TRANSCRIPT) continue;
             const alternative = event.alternatives?.[0];
             const text = alternative?.text?.trim();
             if (!text) continue;
+            // La frase recibe su id con el primer interim: el final y sus traducciones usan el mismo
+            session.segmentId ??= newSegmentId();
+            if (isInterim) {
+              if (session.throttle.shouldSend(text)) {
+                publishInterim({ speaker: participant, segmentId: session.segmentId, text, language: alternative.language });
+              }
+              continue;
+            }
+            const segmentId = session.segmentId;
+            session.segmentId = null;
+            session.throttle.reset();
             publish({
               speaker: participant,
               trackSid: publication.sid,
               text,
               detectedLanguage: alternative.language,
+              segmentId,
             }).catch(error => log('⚠️ error al procesar un segmento:', error.message));
           }
           return; // el stream terminó normalmente (se cerró)
@@ -143,24 +171,26 @@ export default defineAgent({
       }
     };
 
-    const stop = (identity) => {
+    // trackSid: solo corta la sesión si es la de esa pista (no la de otra publicada después)
+    const stop = (identity, trackSid) => {
       const session = sessions.get(identity);
-      if (!session) return;
+      if (!session || (trackSid && session.trackSid !== trackSid)) return;
       sessions.delete(identity);
       try { session.stream?.close(); } catch { /* ya cerrado */ }
     };
 
     room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
-      if (!sttEngine || track.kind !== TrackKind.KIND_AUDIO) return;
+      // Solo el micrófono: el audio de una pantalla compartida no reemplaza la voz de la persona
+      if (!sttEngine || !isSpeechTrack(track.kind, publication.source)) return;
       if (participant.kind === ParticipantKind.AGENT) return;
       stop(participant.identity);
-      const session = { stream: null };
+      const session = { stream: null, trackSid: publication.sid, segmentId: null, throttle: new InterimThrottle() };
       sessions.set(participant.identity, session);
       log(`🎙️ escuchando a ${participant.identity}`);
       transcribe(session, track, publication, participant).catch(error => log('⚠️', error.message));
     });
     room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
-      if (track.kind === TrackKind.KIND_AUDIO) stop(participant.identity);
+      if (isSpeechTrack(track.kind, publication.source)) stop(participant.identity, publication.sid);
     });
     room.on(RoomEvent.ParticipantDisconnected, participant => stop(participant.identity));
     room.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {

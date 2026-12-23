@@ -233,6 +233,10 @@ router.post(
         });
       }
 
+      // Suspendida por moderación: no entra hasta la fecha indicada
+      const until = authMiddleware.suspendedUntil(user);
+      if (until) return authMiddleware.suspendedResponse(res, until);
+
       // Actualizar estado a online
       await user.update({ status: 'online', last_seen_at: new Date() });
 
@@ -600,12 +604,20 @@ router.patch(
         });
       }
 
-      // Actualizar contraseña
-      await user.update({ password_hash: new_password });
+      // Actualizar contraseña y cerrar las demás sesiones: los tokens emitidos antes de este
+      // momento dejan de valer (issuedBeforePasswordChange), igual que al recuperarla por correo
+      await user.update({ password_hash: new_password, password_changed_at: new Date() });
 
+      // Este dispositivo sigue conectado con tokens nuevos
       res.json({
         success: true,
         message: 'Contraseña cambiada correctamente',
+        tokens: {
+          accessToken: generateToken({ userId: user.id }),
+          refreshToken: generateRefreshToken({ userId: user.id }),
+          expiresIn: config.jwt.expiresIn,
+          refreshExpiresIn: config.jwt.refreshExpiresIn,
+        },
       });
     } catch (error) {
       logger.error(`❌ Error al cambiar contraseña: ${error.message}`);

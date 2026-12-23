@@ -13,6 +13,9 @@ const { Op } = require('sequelize');
 const logger = require('../utils/logger');
 const { models, sequelize } = require('../models');
 const organizationService = require('../services/organizationService');
+const reportService = require('../services/reportService');
+const { ModerationError } = require('../services/blockService');
+const { REPORT_ACTIONS } = require('../models/Report');
 
 const router = express.Router();
 
@@ -69,7 +72,7 @@ const monthStart = () => {
 // Datos de un usuario que muestra el panel (nunca la contraseña ni los mensajes)
 const USER_ATTRIBUTES = [
   'id', 'username', 'email', 'first_name', 'last_name', 'avatar_url', 'role', 'status',
-  'is_active', 'account_type', 'plan_id', 'organization_id', 'last_seen_at', 'created_at',
+  'is_active', 'suspended_until', 'account_type', 'plan_id', 'organization_id', 'last_seen_at', 'created_at',
 ];
 
 const PLAN_LIMIT_FIELDS = [
@@ -718,6 +721,108 @@ router.get('/audit', async (req, res, next) => {
     res.json({ success: true, entries: entries.map(entry => entry.toJSON()) });
   } catch (error) {
     next(error);
+  }
+});
+
+// ============================================
+// Moderación: denuncias (super admin: todas; responsable: las de su organización)
+// ============================================
+
+const MODERATION_MESSAGES = {
+  report_not_found: 'Denuncia no encontrada',
+  already_resolved: 'Esa denuncia ya fue resuelta',
+  cannot_moderate_admin: 'No se puede moderar a un administrador desde una denuncia',
+  forbidden: 'Solo el super administrador puede desactivar cuentas',
+  invalid_days: 'La suspensión es de 1, 7 o 30 días',
+  no_message: 'Esta denuncia no es de un mensaje',
+  user_not_found: 'Usuario no encontrado',
+};
+
+const moderationError = (res, next, error) => {
+  if (error instanceof ModerationError) {
+    return res.status(error.status).json({ error: error.code, message: MODERATION_MESSAGES[error.code] || error.code });
+  }
+  return next(error);
+};
+
+/**
+ * @route GET /api/admin/reports?status=pending|closed|all&before=<id>
+ */
+router.get(
+  '/reports',
+  [query('status').optional().isIn(['pending', 'closed', 'all']), query('before').optional().isInt({ min: 1 }).toInt()],
+  async (req, res, next) => {
+    try {
+      if (!validate(req, res)) return;
+      const result = await reportService.listForAdmin(req.scope, { status: req.query.status || 'pending', beforeId: req.query.before });
+      res.json({ success: true, ...result });
+    } catch (error) {
+      moderationError(res, next, error);
+    }
+  }
+);
+
+/**
+ * @route GET /api/admin/reports/:id
+ */
+router.get('/reports/:id', [param('id').isInt({ min: 1 }).toInt()], async (req, res, next) => {
+  try {
+    if (!validate(req, res)) return;
+    res.json({ success: true, report: await reportService.detailForAdmin(req.scope, req.params.id) });
+  } catch (error) {
+    moderationError(res, next, error);
+  }
+});
+
+/**
+ * @route POST /api/admin/reports/:id/resolve
+ * @body { action: dismiss|delete_message|suspend|deactivate, days?: 1|7|30, note? }
+ */
+router.post(
+  '/reports/:id/resolve',
+  [
+    param('id').isInt({ min: 1 }).toInt(),
+    body('action').isIn(REPORT_ACTIONS),
+    body('days').optional().isInt().toInt(),
+    body('note').optional({ values: 'null' }).isString().isLength({ max: 500 }),
+  ],
+  async (req, res, next) => {
+    try {
+      if (!validate(req, res)) return;
+      const { report, target, details } = await reportService.resolve({
+        scope: req.scope,
+        adminId: req.userId,
+        io: req.app.get('io'),
+        id: req.params.id,
+        action: req.body.action,
+        days: req.body.days,
+        note: req.body.note,
+      });
+      audit(req, `report.${req.body.action}`, {
+        organizationId: report.organization_id,
+        targetType: 'user',
+        targetId: target?.id ?? null,
+        details: { report_id: report.id, reason: report.reason, ...details, email: target?.email },
+      });
+      res.json({ success: true, report });
+    } catch (error) {
+      moderationError(res, next, error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/admin/users/:id/unsuspend
+ * @description Levanta una suspensión antes de tiempo
+ */
+router.post('/users/:id/unsuspend', [param('id').isInt({ min: 1 }).toInt()], async (req, res, next) => {
+  try {
+    if (!validate(req, res)) return;
+    const user = await reportService.liftSuspension(req.scope, req.params.id);
+    audit(req, 'user.unsuspended', { organizationId: user.organization_id, targetType: 'user', targetId: user.id, details: { email: user.email } });
+    res.json({ success: true });
+  } catch (error) {
+    moderationError(res, next, error);
   }
 });
 

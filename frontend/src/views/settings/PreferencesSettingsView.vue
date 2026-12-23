@@ -131,6 +131,28 @@
       </v-card-text>
     </v-card>
 
+    <!-- Usuarios bloqueados (se desbloquean al instante, sin "Guardar") -->
+    <v-card data-test="blocked-users">
+      <v-card-title>{{ $t('moderation.blockedUsers') }}</v-card-title>
+      <v-card-text>
+        <p v-if="!blockStore.users.length" class="text-body-2 text-medium-emphasis">{{ $t('moderation.noBlockedUsers') }}</p>
+        <v-list v-else density="compact" class="py-0">
+          <v-list-item
+            v-for="user in blockStore.users"
+            :key="user.id"
+            :title="getUserDisplayName(user)"
+            :subtitle="user.username ? `@${user.username}` : undefined"
+          >
+            <template #append>
+              <v-btn size="small" variant="tonal" data-test="unblock" @click="unblockUser(user)">
+                {{ $t('moderation.unblock') }}
+              </v-btn>
+            </template>
+          </v-list-item>
+        </v-list>
+      </v-card-text>
+    </v-card>
+
     <v-btn color="primary" size="large" :loading="loading" block @click="handleSave">
       <v-icon icon="mdi-content-save" start />
       {{ $t('common.save') }}
@@ -150,6 +172,8 @@ import { useUserStore } from '@/stores/userStore';
 import { useAuthStore } from '@/stores/authStore';
 import { CHAT_BACKGROUNDS } from '@/utils/chatBackgrounds';
 import ProfilePhotoEditor from '@/components/common/ProfilePhotoEditor.vue';
+import { useBlockStore } from '@/stores/blockStore';
+import { getUserDisplayName } from '@/utils/conversationDisplay';
 
 const themeStore = useThemeStore();
 const { t } = useI18n();
@@ -233,8 +257,23 @@ const showSnackbarMessage = (text, color = 'info') => {
   showSnackbar.value = true;
 };
 
+// Usuarios bloqueados
+const blockStore = useBlockStore();
+const unblockUser = async (user) => {
+  try {
+    await blockStore.unblock(user.id);
+    snackbarText.value = t('moderation.unblocked', { name: getUserDisplayName(user) });
+    snackbarColor.value = 'success';
+  } catch {
+    snackbarText.value = t('moderation.errors.generic');
+    snackbarColor.value = 'error';
+  }
+  showSnackbar.value = true;
+};
+
 onMounted(() => {
   fetchSettings();
+  blockStore.load({ force: true });
 });
 </script>
 

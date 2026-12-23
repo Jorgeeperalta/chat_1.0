@@ -52,7 +52,7 @@ describe('PracticeModeDialog', () => {
   it('pide la práctica en el idioma del usuario y muestra original, traducción y pronunciación', async () => {
     mountDialog();
     await flushPromises();
-    expect(api.post).toHaveBeenCalledWith('/api/messages/7/practice', { language: 'en' });
+    expect(api.post).toHaveBeenCalledWith('/api/messages/7/practice', { language: 'en' }, { timeout: 120000 });
     const text = document.body.textContent;
     expect(text).toContain('Mañana vamos a la playa.');
     expect(text).toContain("Tomorrow we're going to the beach.");

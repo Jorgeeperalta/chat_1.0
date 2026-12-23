@@ -31,6 +31,9 @@ const documentRoutes = require('./routes/documentRoutes');
 const mailService = require('./services/mailService');
 const callRoutes = require('./routes/callRoutes');
 const learnRoutes = require('./routes/learnRoutes');
+const aiRoutes = require('./routes/aiRoutes');
+const pollRoutes = require('./routes/pollRoutes');
+const moderationRoutes = require('./routes/moderationRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const invitationRoutes = require('./routes/invitationRoutes');
 const livekitService = require('./services/livekitService');
@@ -163,6 +166,13 @@ app.use('/api/push', authMiddleware.verifyToken, pushRoutes);
 app.use('/api/documents', authMiddleware.verifyToken, documentRoutes);
 // Sala "Aprender" (práctica de idioma personal)
 app.use('/api/learn', authMiddleware.verifyToken, learnRoutes);
+// Asistente de IA (tutor de idiomas y ayuda de la app)
+app.use('/api/ai', authMiddleware.verifyToken, aiRoutes);
+// Encuestas en grupos
+app.use('/api/groups', authMiddleware.verifyToken, pollRoutes);
+// Moderación: denuncias y bloqueos (la revisión de denuncias está en /api/admin/reports)
+app.use('/api/reports', authMiddleware.verifyToken, moderationRoutes.reportsRouter);
+app.use('/api/blocks', authMiddleware.verifyToken, moderationRoutes.blocksRouter);
 // Videollamadas
 app.use('/api/rooms', authMiddleware.verifyToken, callRoutes.roomsRouter);
 app.use('/api/livekit', authMiddleware.verifyToken, callRoutes.livekitRouter);

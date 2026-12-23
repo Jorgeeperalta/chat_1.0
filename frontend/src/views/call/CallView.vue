@@ -50,8 +50,42 @@
       </template>
     </div>
 
-    <!-- Participantes -->
-    <main v-else class="call-grid" :class="`call-grid--${Math.min(tiles.length, 6)}`">
+    <!-- Participantes: destacado (una baldosa grande + tira de miniaturas) -->
+    <main v-else-if="layout === 'spotlight'" class="call-stage" data-test="call-stage">
+      <div class="call-stage__main">
+        <ParticipantTile
+          :key="focusedTile.key"
+          :participant="focusedTile.participant"
+          :source="focusedTile.source"
+          :is-local="focusedTile.isLocal"
+          :speaking="activeSpeakers.has(focusedTile.participant.identity) && focusedTile.source === 'camera'"
+          :revision="revision"
+          :data-tile="focusedTile.key"
+          class="call-stage__focused"
+        />
+      </div>
+      <div class="call-stage__strip">
+        <ParticipantTile
+          v-for="tile in otherTiles"
+          :key="tile.key"
+          :participant="tile.participant"
+          :source="tile.source"
+          :is-local="tile.isLocal"
+          :speaking="activeSpeakers.has(tile.participant.identity) && tile.source === 'camera'"
+          :revision="revision"
+          :data-tile="tile.key"
+          :title="$t('call.focus')"
+          class="call-stage__thumb"
+          role="button"
+          tabindex="0"
+          @click="focusTile(tile)"
+          @keydown.enter="focusTile(tile)"
+        />
+      </div>
+    </main>
+
+    <!-- Participantes: cuadrícula (tocar una baldosa la destaca) -->
+    <main v-else class="call-grid" :class="`call-grid--${Math.min(tiles.length, 6)}`" data-test="call-grid">
       <ParticipantTile
         v-for="tile in tiles"
         :key="tile.key"
@@ -60,11 +94,19 @@
         :is-local="tile.isLocal"
         :speaking="activeSpeakers.has(tile.participant.identity) && tile.source === 'camera'"
         :revision="revision"
+        :data-tile="tile.key"
+        :class="{ 'call-grid__tile--clickable': tiles.length > 1 }"
+        @click="tiles.length > 1 && focusTile(tile)"
       />
       <p v-if="tiles.length === 1" class="call-waiting">{{ $t('call.waiting') }}</p>
     </main>
 
-    <SubtitlesOverlay :room="room" :language="subtitleLanguage" :enabled="subtitlesOn && phase === 'in-call'" />
+    <SubtitlesOverlay
+      :room="room"
+      :language="subtitleLanguage"
+      :enabled="subtitlesOn && phase === 'in-call'"
+      :show-interim="interimOn"
+    />
 
     <!-- El navegador bloqueó el audio hasta que se toque la pantalla: aviso grande, imposible de pasar por alto -->
     <div v-if="audioBlocked && phase === 'in-call'" class="call-audio-unlock" @click="startAudio">
@@ -99,6 +141,15 @@
         @click="toggleScreenShare"
       />
       <v-btn
+        v-if="tiles.length > 1"
+        :icon="layout === 'spotlight' ? 'mdi-view-grid-outline' : 'mdi-view-split-horizontal'"
+        color="grey-darken-3"
+        :aria-label="layout === 'spotlight' ? $t('call.layoutGrid') : $t('call.layoutSpotlight')"
+        :title="layout === 'spotlight' ? $t('call.layoutGrid') : $t('call.layoutSpotlight')"
+        data-test="call-layout"
+        @click="toggleLayout"
+      />
+      <v-btn
         :icon="subtitlesOn ? 'mdi-closed-caption' : 'mdi-closed-caption-outline'"
         :color="subtitlesOn ? 'primary' : 'grey-darken-3'"
         :aria-label="subtitlesOn ? $t('call.subtitlesOff') : $t('call.subtitlesOn')"
@@ -126,6 +177,15 @@
             :title="option.name"
             :active="option.code === subtitleLanguage"
             @click="changeSubtitleLanguage(option.code)"
+          />
+          <v-divider class="my-1" />
+          <!-- Mientras hablan: lo que van diciendo en su idioma (atenuado), antes de la traducción -->
+          <v-list-item
+            :prepend-icon="interimOn ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'"
+            :title="$t('call.liveCaptions')"
+            :subtitle="$t('call.liveCaptionsHint')"
+            data-test="call-live-captions"
+            @click="toggleInterim"
           />
         </v-list>
       </v-menu>
@@ -183,6 +243,7 @@ const SUBTITLE_LANGUAGES = [
 ];
 const CAPTIONS_LANGUAGE_ATTRIBUTE = 'captions_language';
 const SUBTITLES_KEY = 'chat_app_subtitles_on';
+const INTERIM_KEY = 'chat_app_subtitles_interim';
 
 const { t } = useI18n();
 const route = useRoute();
@@ -206,6 +267,14 @@ const subtitleLanguage = ref(authStore.user?.subtitle_language || 'es');
 const subtitlesOn = ref((() => {
   try { return localStorage.getItem(SUBTITLES_KEY) !== '0'; } catch { return true; }
 })());
+// Mostrar lo que van diciendo mientras hablan (activado por defecto)
+const interimOn = ref((() => {
+  try { return localStorage.getItem(INTERIM_KEY) !== '0'; } catch { return true; }
+})());
+const toggleInterim = () => {
+  interimOn.value = !interimOn.value;
+  try { localStorage.setItem(INTERIM_KEY, interimOn.value ? '1' : '0'); } catch { /* sin almacenamiento */ }
+};
 const mediaWarning = ref(false);
 
 // Alto real de la botonera: los subtítulos van siempre por encima (aunque ocupe dos filas)
@@ -244,6 +313,39 @@ const tiles = computed(() => {
     list.push({ key: `${participant.identity}-camera`, participant, source: 'camera', isLocal });
   }
   return list;
+});
+
+// Vista: con una pantalla compartida, por defecto se destaca la pantalla (en la cuadrícula
+// quedaba del mismo tamaño que las cámaras: un tercio o un cuarto de la pantalla).
+// auto = destacado si alguien comparte pantalla; si no, cuadrícula. Tocar una baldosa la destaca.
+const layoutMode = ref('auto'); // auto | grid | spotlight
+const pinnedKey = ref(null);
+const screenTiles = computed(() => tiles.value.filter(tile => tile.source === 'screen'));
+const layout = computed(() => {
+  if (tiles.value.length < 2) return 'grid';
+  if (layoutMode.value === 'auto') return screenTiles.value.length ? 'spotlight' : 'grid';
+  return layoutMode.value;
+});
+// La destacada: la que eligió; si no, la pantalla compartida; si no, alguien que no soy yo
+const focusedTile = computed(() => tiles.value.find(tile => tile.key === pinnedKey.value)
+  || screenTiles.value[0]
+  || tiles.value.find(tile => !tile.isLocal)
+  || tiles.value[0]);
+const otherTiles = computed(() => tiles.value.filter(tile => tile.key !== focusedTile.value?.key));
+
+const focusTile = (tile) => {
+  pinnedKey.value = tile.key;
+  layoutMode.value = 'spotlight';
+};
+const toggleLayout = () => {
+  layoutMode.value = layout.value === 'spotlight' ? 'grid' : 'spotlight';
+};
+// Alguien empieza a compartir pantalla: se la muestra destacada
+watch(() => screenTiles.value.map(tile => tile.key).join(','), (keys, previous) => {
+  const started = keys.split(',').filter(key => key && !String(previous || '').split(',').includes(key));
+  if (!started.length) return;
+  pinnedKey.value = started[0];
+  layoutMode.value = 'auto';
 });
 
 watch(mediaError, (value) => { if (value) mediaWarning.value = true; });
@@ -422,6 +524,67 @@ onBeforeUnmount(cancelRinging);
   @media (min-width: 900px) {
     &--2 { grid-template-columns: repeat(2, 1fr); }
     &--5, &--6 { grid-template-columns: repeat(3, 1fr); }
+  }
+}
+
+.call-grid__tile--clickable {
+  cursor: pointer;
+}
+
+// Destacado: la baldosa grande ocupa todo y las demás van en una tira de miniaturas
+// (abajo en vertical; al costado en pantallas apaisadas)
+.call-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+  padding: 8px 8px calc(var(--call-controls-height, 64px) + 24px);
+
+  &__main {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+
+    > * {
+      flex: 1;
+    }
+  }
+
+  &__strip {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  &__thumb {
+    flex: 0 0 auto;
+    width: 120px;
+    height: 90px;
+    cursor: pointer;
+
+    :deep(.v-avatar) {
+      width: 40px !important;
+      height: 40px !important;
+    }
+  }
+
+  @media (orientation: landscape) and (min-width: 600px) {
+    flex-direction: row;
+
+    &__strip {
+      flex-direction: column;
+      overflow-x: hidden;
+      overflow-y: auto;
+    }
+
+    &__thumb {
+      width: 180px;
+      height: 112px;
+    }
   }
 }
 

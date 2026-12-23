@@ -41,6 +41,8 @@
             <v-list-item prepend-icon="mdi-file-document-outline" :title="$t('chat.attach.document')" @click="openPicker('document')" />
             <!-- Cuentas empresariales: pasar documentos escaneados a texto -->
             <v-list-item v-if="isBusiness" prepend-icon="mdi-text-recognition" :title="$t('ocr.menuItem')" @click="emit('ocr')" />
+            <!-- Solo en grupos: encuesta -->
+            <v-list-item v-if="canCreatePoll" prepend-icon="mdi-poll" :title="$t('poll.menuItem')" data-test="attach-poll" @click="emit('poll')" />
           </v-list>
         </v-menu>
 
@@ -283,6 +285,11 @@ const props = defineProps({
     type: Boolean,
     default: true,
   },
+  /** Grupos: el menú del clip ofrece crear una encuesta */
+  canCreatePoll: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 // ============================================
@@ -300,6 +307,7 @@ const emit = defineEmits([
   'blur',
   'change',
   'ocr',
+  'poll',
 ]);
 
 // ============================================
@@ -929,18 +937,20 @@ defineExpose({
     width: 100%;
   }
 
+  // El alto del campo lo calcula v-textarea (auto-grow) con estas variables: el padding se fija
+  // acá y no directo en .v-field__input, para que el cálculo coincida con lo que se ve.
   :deep(.v-field) {
     --v-field-padding-start: 6px;
     --v-field-padding-end: 6px;
-    --v-field-padding-top: 6px;
-    --v-field-padding-bottom: 6px;
+    --v-field-padding-top: 7px;
+    --v-field-padding-bottom: 7px;
+    --v-input-padding-top: 0px;
     --v-input-control-height: 36px;
   }
 
+  // Sin min-height propio: v-textarea crece justamente cambiando el min-height de este elemento;
+  // fijarlo en 36px dejaba el campo trabado en una sola línea con el texto cortado.
   :deep(.v-field__input) {
-    min-height: 36px;
-    padding-top: 7px;
-    padding-bottom: 7px;
     mask-image: none;
     -webkit-mask-image: none;
   }

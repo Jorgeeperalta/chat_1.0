@@ -10,6 +10,7 @@ const config = require('../config');
 const { models } = require('../models');
 const logger = require('../utils/logger');
 const { userRoom } = require('../utils/socketRooms');
+const blockService = require('./blockService');
 
 const MAX_BODY_LENGTH = 120;
 
@@ -38,6 +39,7 @@ const MEDIA_PREVIEW = { audio: '🎤', image: '📷', video: '🎥', file: '📎
 
 const messagePreview = (message) => {
   if (message.message_type === 'audio') return '🎤 Mensaje de voz';
+  if (message.message_type === 'poll') return `📊 ${String(message.content || '').slice(0, MAX_BODY_LENGTH - 2)}`;
   if (MEDIA_PREVIEW[message.message_type] && !message.content) return MEDIA_PREVIEW[message.message_type];
   const text = String(message.content || '').replace(/\s+/g, ' ').trim();
   return text.length > MAX_BODY_LENGTH ? `${text.slice(0, MAX_BODY_LENGTH - 1)}…` : text;
@@ -109,7 +111,7 @@ const sendToUser = async (userId, payload, { skipApple = false } = {}) => {
 
 /**
  * Avisa de un mensaje nuevo a los integrantes de la conversación que no tienen la app a la vista.
- * No avisa al remitente, a quien salió del chat ni a quien lo silenció.
+ * No avisa al remitente, a quien salió del chat, a quien lo silenció ni a quien bloqueó al remitente.
  * @param {Object} params
  * @param {import('socket.io').Server} params.io
  * @param {Object} params.message - Mensaje recién creado
@@ -132,9 +134,10 @@ const notifyNewMessage = async ({ io, message }) => {
   const preview = messagePreview(message);
   const isGroup = conversation.type === 'group';
 
+  const blockers = new Set((await blockService.blockersOf(message.sender_id)).map(Number));
   const recipientIds = members
     .map(member => member.user_id)
-    .filter(userId => Number(userId) !== Number(message.sender_id));
+    .filter(userId => Number(userId) !== Number(message.sender_id) && !blockers.has(Number(userId)));
 
   for (const userId of recipientIds) {
     if (await isAppVisible(io, userId)) continue;
@@ -185,16 +188,19 @@ const notifyNewMessageInBackground = (params) => {
  * @param {Object} params.caller - Usuario que llama
  * @param {Object} params.conversation - id, type, name
  * @param {number[]} params.recipientIds
+ * @param {(userId: number) => boolean} [params.stillRinging] - Se consulta justo antes de mandar:
+ *   si la llamada terminó mientras tanto, no se manda (pisaría el aviso de "llamada perdida")
  */
-const notifyIncomingCall = async ({ io, caller, conversation, recipientIds }) => {
+const notifyIncomingCall = async ({ io, caller, conversation, recipientIds, stillRinging = () => true }) => {
   if (!enabled) return;
   const callerName = displayName(caller);
   for (const userId of recipientIds) {
-    if (await isAppVisible(io, userId)) continue;
+    if (!stillRinging(userId) || await isAppVisible(io, userId)) continue;
     const preferences = await models.UserPreference.findOne({
       where: { user_id: userId },
       attributes: ['notification_sound', 'notification_vibration'],
     });
+    if (!stillRinging(userId)) continue;
     await sendToUser(userId, {
       title: conversation.type === 'group' ? conversation.name : callerName,
       kind: 'call',

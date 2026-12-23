@@ -72,9 +72,12 @@ const startRinging = ({ io, caller, conversation, recipientIds, invite }) => {
 
   for (const userId of call.ringing) emitTo(io, userId, 'call_started', invite);
 
+  // El aviso se arma con varias consultas: si mientras tanto cortaron, atendieron o rechazaron,
+  // no se manda (llegaría después del de "llamada perdida", con el mismo tag, y lo reemplazaría)
+  const stillRinging = (userId) => calls.get(conversationId) === call && call.ringing.has(Number(userId));
   const ringByPush = () => {
     if (!call.ringing.size) return;
-    pushService.notifyIncomingCallInBackground({ io, caller, conversation, recipientIds: [...call.ringing] });
+    pushService.notifyIncomingCallInBackground({ io, caller, conversation, recipientIds: [...call.ringing], stillRinging });
   };
   ringByPush();
   call.repeat = setInterval(ringByPush, RING_PUSH_EVERY_MS);

@@ -48,6 +48,14 @@
             base-color="error"
             @click="deleteMessage"
           />
+          <!-- Mensajes de otros: denunciar (anónimo para el autor) -->
+          <v-list-item
+            v-if="!isCurrentUser && !isSystemMessage"
+            prepend-icon="mdi-flag-outline"
+            :title="$t('moderation.report')"
+            data-test="message-report"
+            @click="emit('report', message)"
+          />
         </v-list>
       </v-menu>
 
@@ -159,6 +167,13 @@
             </v-progress-circular>
           </div>
         </div>
+
+        <!-- Encuesta del grupo (pregunta y opciones en el idioma de cada uno, resultados en vivo) -->
+        <PollMessage
+          v-if="message.type === 'poll' && message.poll?.id"
+          :conversation-id="message.conversation_id"
+          :poll-id="message.poll.id"
+        />
 
         <!-- Mensaje de texto (también el texto que acompaña a una foto o archivo) -->
         <template v-if="message.type === 'text' || message.type === 'transcription' || (attachments.length && message.content)">
@@ -336,6 +351,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useThemeStore } from '@/stores/themeStore';
 import VoiceMessagePlayer from './VoiceMessagePlayer.vue';
+import PollMessage from './PollMessage.vue';
 import PracticeModeDialog from './PracticeModeDialog.vue';
 import { getMessagePreview, getAvatarColor } from '@/utils/conversationDisplay';
 
@@ -401,6 +417,7 @@ const emit = defineEmits([
   'delete',
   'jump',
   'copy',
+  'report',
   'play',
   'pause',
 ]);
@@ -634,6 +651,8 @@ const bubbleStyle = computed(() => {
 const canTranslate = computed(() => {
   // No se puede traducir mensajes del sistema o mensajes vacíos
   if (isSystemMessage.value) return false;
+  // La encuesta ya llega traducida al idioma de cada uno
+  if (props.message.type === 'poll') return false;
   if (!props.message.content && !props.message.transcription) return false;
   // Los mensajes propios ya están en el idioma del usuario
   if (isCurrentUser.value) return false;

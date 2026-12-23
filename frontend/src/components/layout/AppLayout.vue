@@ -287,6 +287,12 @@
       :to="{ name: 'new-conversation' }"
       fab
     />
+
+    <!-- Asistente de IA (tutor de idiomas y ayuda de la app): solo en Inicio y Aprender -->
+    <AiAssistant
+      v-if="['home', 'learn'].includes(currentRoute.name)"
+      :stacked="!isMobile"
+    />
 </template>
 
 <script setup>
@@ -307,6 +313,7 @@ import {
 import { useTranslationStore } from '@/stores/translationStore';
 import { useUserStore } from '@/stores/userStore';
 import api from '@/services/api';
+import AiAssistant from '@/components/ai/AiAssistant.vue';
 
 // ============================================
 // STORES

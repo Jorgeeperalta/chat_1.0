@@ -101,59 +101,66 @@ const create = async ({ user, languageCode, text, audio }) => {
   let segments;
   let sourceText;
   let audioUrl = null;
+  let practiced = [];
+  let item;
 
-  if (audio) {
-    if (!mistralAudioService.isConfigured) throw new PracticeError('practice_unavailable', 502);
-    const fileName = audio.originalname || 'aprender.webm';
-    // El navegador manda "audio/webm;codecs=opus": se guarda con el tipo base (como las notas de voz)
-    const mimeType = String(audio.mimetype || 'audio/webm').split(';')[0].trim().toLowerCase();
-    const saved = await storageService.saveAudioFile(audio.buffer, fileName, mimeType);
-    audioUrl = saved.url;
-    // Sin fijar el idioma: puede hablar en el suyo o animarse con el que aprende
-    const transcription = await mistralAudioService.transcribe(audio.buffer, { fileName, mimeType });
-    segments = transcription.segments.slice(0, MAX_SEGMENTS);
-    if (!segments.length && transcription.text) segments = [{ start: null, end: null, text: transcription.text }];
-    sourceText = transcription.text || segments.map(segment => segment.text).join(' ');
-    if (!segments.length) {
-      await storageService.deleteFile(audioUrl).catch(() => {});
-      throw new PracticeError('no_speech', 422);
+  // Si algo falla después de guardar la grabación o las voces, se borran (no quedan huérfanos)
+  try {
+    if (audio) {
+      if (!mistralAudioService.isConfigured) throw new PracticeError('practice_unavailable', 502);
+      const fileName = audio.originalname || 'aprender.webm';
+      // El navegador manda "audio/webm;codecs=opus": se guarda con el tipo base (como las notas de voz)
+      const mimeType = String(audio.mimetype || 'audio/webm').split(';')[0].trim().toLowerCase();
+      const saved = await storageService.saveAudioFile(audio.buffer, fileName, mimeType);
+      audioUrl = saved.url;
+      // Sin fijar el idioma: puede hablar en el suyo o animarse con el que aprende
+      const transcription = await mistralAudioService.transcribe(audio.buffer, { fileName, mimeType });
+      segments = transcription.segments.slice(0, MAX_SEGMENTS);
+      if (!segments.length && transcription.text) segments = [{ start: null, end: null, text: transcription.text }];
+      sourceText = transcription.text || segments.map(segment => segment.text).join(' ');
+      // Sin voz: el catch de abajo borra la grabación
+      if (!segments.length) throw new PracticeError('no_speech', 422);
+    } else {
+      sourceText = String(text || '').trim();
+      if (!sourceText) throw new PracticeError('empty', 400);
+      if (sourceText.length > MAX_TEXT_LENGTH) throw new PracticeError('too_long', 400);
+      segments = splitSentences(sourceText).map(sentence => ({ start: null, end: null, text: sentence }));
     }
-  } else {
-    sourceText = String(text || '').trim();
-    if (!sourceText) throw new PracticeError('empty', 400);
-    if (sourceText.length > MAX_TEXT_LENGTH) throw new PracticeError('too_long', 400);
-    segments = splitSentences(sourceText).map(sentence => ({ start: null, end: null, text: sentence }));
+
+    const texts = segments.map(segment => segment.text);
+    const items = await completeSegments(
+      buildLearnPrompt(ownLanguage?.name || 'Spanish', targetLanguage.name, texts),
+      texts.length
+    );
+    practiced = segments.map((segment, index) => ({
+      start: segment.start,
+      end: segment.end,
+      text: segment.text,
+      translation: String(items[index]?.translation || '').trim(),
+      pronunciation: String(items[index]?.pronunciation || '').trim(),
+    }));
+
+    const voices = await synthesizeSegments({
+      segments: practiced,
+      language: targetLanguage,
+      gender: user.voice_gender,
+      userId: user.id,
+    });
+    practiced.forEach((segment, index) => { segment.audio_url = voices[index]; });
+
+    item = await models.LearnItem.create({
+      user_id: user.id,
+      source_type: audio ? 'audio' : 'text',
+      source_text: sourceText,
+      audio_url: audioUrl,
+      target_language_id: targetLanguage.id,
+      segments: practiced,
+    });
+  } catch (error) {
+    const files = [audioUrl, ...practiced.map(segment => segment.audio_url)].filter(Boolean);
+    await Promise.all(files.map(url => storageService.deleteFile(url).catch(() => false)));
+    throw error;
   }
-
-  const texts = segments.map(segment => segment.text);
-  const items = await completeSegments(
-    buildLearnPrompt(ownLanguage?.name || 'Spanish', targetLanguage.name, texts),
-    texts.length
-  );
-  const practiced = segments.map((segment, index) => ({
-    start: segment.start,
-    end: segment.end,
-    text: segment.text,
-    translation: String(items[index]?.translation || '').trim(),
-    pronunciation: String(items[index]?.pronunciation || '').trim(),
-  }));
-
-  const voices = await synthesizeSegments({
-    segments: practiced,
-    language: targetLanguage,
-    gender: user.voice_gender,
-    userId: user.id,
-  });
-  practiced.forEach((segment, index) => { segment.audio_url = voices[index]; });
-
-  const item = await models.LearnItem.create({
-    user_id: user.id,
-    source_type: audio ? 'audio' : 'text',
-    source_text: sourceText,
-    audio_url: audioUrl,
-    target_language_id: targetLanguage.id,
-    segments: practiced,
-  });
   logger.info(`🎓 Aprender: usuario ${user.id} -> ${targetLanguage.code} (${practiced.length} frases)`);
   return serialize(item, targetLanguage);
 };

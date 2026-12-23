@@ -14,7 +14,8 @@ const pushService = require('../services/pushService');
 const receiptService = require('../services/receiptService');
 const voicePipelineService = require('../services/voicePipelineService');
 const { userRoom } = require('../utils/socketRooms');
-const { issuedBeforePasswordChange } = require('./authMiddleware');
+const blockService = require('../services/blockService');
+const { issuedBeforePasswordChange, suspendedUntil } = require('./authMiddleware');
 
 // Extensión del archivo según el tipo MIME del audio grabado
 const AUDIO_EXTENSIONS = {
@@ -73,6 +74,7 @@ const authenticateSocket = async (socket, next) => {
     if (!user || !user.is_active) {
       return next(new Error('Usuario no válido'));
     }
+    if (suspendedUntil(user)) return next(new Error('Cuenta suspendida'));
     if (issuedBeforePasswordChange(user, decoded)) {
       return next(new Error('La sesión se cerró porque cambió la contraseña'));
     }
@@ -221,6 +223,9 @@ const handleTextMessage = async (socket, data, io, acknowledge) => {
       throw new Error('No eres miembro de esta conversación');
     }
 
+    // Chat privado con alguien bloqueado (en cualquier dirección): no se envía
+    await blockService.assertCanContact(conversationId, socket.userId);
+
     const replyTo = await models.Message.resolveReplyTo(replyToMessageId, conversationId);
 
     // Obtener el idioma nativo del usuario
@@ -289,8 +294,8 @@ const handleTextMessage = async (socket, data, io, acknowledge) => {
 
   } catch (error) {
     logger.error(`❌ Error al procesar mensaje de texto: ${error.message}`);
-    socket.emit('message_error', { error: error.message });
-    acknowledge?.({ error: error.message });
+    socket.emit('message_error', { error: error.message, code: error.code });
+    acknowledge?.({ error: error.message, code: error.code });
   }
 };
 
@@ -317,6 +322,9 @@ const handleAudioMessage = async (socket, data, io, acknowledge) => {
     if (!isMember) {
       throw new Error('No eres miembro de esta conversación');
     }
+
+    // Chat privado con alguien bloqueado (en cualquier dirección): no se envía
+    await blockService.assertCanContact(conversationId, socket.userId);
 
     const replyTo = await models.Message.resolveReplyTo(replyToMessageId, conversationId);
 
@@ -413,8 +421,8 @@ const handleAudioMessage = async (socket, data, io, acknowledge) => {
     logger.info(`🎤 Mensaje de audio enviado por ${socket.userId} en ${conversationId}`);
   } catch (error) {
     logger.error(`❌ Error al procesar mensaje de audio: ${error.message}`);
-    socket.emit('message_error', { error: error.message });
-    acknowledge?.({ error: error.message });
+    socket.emit('message_error', { error: error.message, code: error.code });
+    acknowledge?.({ error: error.message, code: error.code });
   }
 };
 

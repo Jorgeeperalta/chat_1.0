@@ -120,7 +120,8 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted } from 'vue';
+import { SUSPENDED_KEY } from '@/services/api';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useDisplay } from 'vuetify';
@@ -134,7 +135,7 @@ import { useThemeStore } from '@/stores/themeStore';
 const router = useRouter();
 const authStore = useAuthStore();
 const themeStore = useThemeStore();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { smAndUp } = useDisplay();
 
 // ============================================
@@ -147,6 +148,28 @@ const loading = ref(false);
 const showPassword = ref(false);
 const errorDialog = ref(false);
 const errorMessage = ref('');
+
+// Cuenta suspendida por moderación: "Tu cuenta está suspendida hasta el …"
+const suspendedText = (until) => {
+  const date = until ? new Date(until) : null;
+  return t('moderation.suspended', {
+    date: date && !Number.isNaN(date.getTime())
+      ? date.toLocaleString(locale.value, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+      : '…',
+  });
+};
+
+// Se cerró la sesión porque la suspendieron: se explica al llegar al login
+onMounted(() => {
+  let until = null;
+  try {
+    until = sessionStorage.getItem(SUSPENDED_KEY);
+    sessionStorage.removeItem(SUSPENDED_KEY);
+  } catch { /* sin almacenamiento */ }
+  if (until === null) return;
+  errorMessage.value = suspendedText(until);
+  errorDialog.value = true;
+});
 
 const form = ref({
   username: '',
@@ -200,9 +223,10 @@ const handleLogin = async () => {
     console.error('Error al iniciar sesión:', error);
     
     // Mostrar mensaje de error
-    errorMessage.value = error?.response?.data?.message || 
-      error?.message || 
-      t('errors.invalidCredentials');
+    const data = error?.response?.data;
+    errorMessage.value = data?.error === 'account_suspended'
+      ? suspendedText(data.suspended_until)
+      : data?.message || error?.message || t('errors.invalidCredentials');
     errorDialog.value = true;
   } finally {
     loading.value = false;

@@ -29,6 +29,22 @@ const isEnabled = () => config.mistral.voicePipelineEnabled && mistralAudioServi
  * Traduce y pone voz a la transcripción para un idioma
  * @returns {Promise<Object>} Registro MessageVoiceTranslation
  */
+/** ¿La borraron mientras se procesaba? (se consulta a la base: el objeto en memoria es viejo) */
+const isDeleted = async (messageId) => {
+  const current = await models.Message.findByPk(messageId, { attributes: ['id', 'is_deleted'] });
+  return !current || Boolean(current.is_deleted);
+};
+
+/** Borra las traducciones de voz de una nota y sus audios (nota borrada a mitad del proceso) */
+const discardVoiceTranslations = async (messageId) => {
+  const records = await models.MessageVoiceTranslation.findAll({ where: { message_id: messageId } });
+  await Promise.all(records.map(record => record.audio_url && storageService.deleteFile(record.audio_url).catch(() => false)));
+  await models.MessageVoiceTranslation.destroy({ where: { message_id: messageId } });
+};
+
+/**
+ * @returns {Promise<Object|null>} null si la nota se borró mientras se traducía
+ */
 const translateToLanguage = async ({ message, transcription, sourceLanguage, targetLanguage, voiceGender }) => {
   const { translatedText } = await translationService.translate(
     transcription,
@@ -56,6 +72,12 @@ const translateToLanguage = async ({ message, transcription, sourceLanguage, tar
     }
   } catch (error) {
     logger.warn(`⚠️ No se pudo sintetizar la voz de la nota ${message.id} en ${targetLanguage.code}: ${error.message}`);
+  }
+
+  // Borrada mientras se traducía: no se guarda nada (el borrado ya limpió lo anterior)
+  if (await isDeleted(message.id)) {
+    if (audioUrl) await storageService.deleteFile(audioUrl).catch(() => false);
+    return null;
   }
 
   const [record] = await models.MessageVoiceTranslation.upsert({
@@ -148,6 +170,7 @@ const processVoiceMessage = async ({ message, audioBuffer, mimeType, fileName, i
           targetLanguage,
           voiceGender: sender?.voice_gender || null,
         });
+        if (!record) return;
         completed += 1;
         firstTranslation ??= record;
 
@@ -165,6 +188,13 @@ const processVoiceMessage = async ({ message, audioBuffer, mimeType, fileName, i
         logger.warn(`⚠️ Error al traducir la nota de voz ${message.id} a ${targetLanguage.code}: ${error.message}`);
       }
     }));
+
+    // Si la borraron durante la traducción, no se le vuelve a poner texto ni se avisa nada;
+    // y se limpia lo que se haya guardado justo antes del borrado
+    if (await isDeleted(message.id)) {
+      await discardVoiceTranslations(message.id);
+      return;
+    }
 
     // Igual que con los textos: la primera traducción también queda en el mensaje
     const allFailed = recipientsByLanguage.size > 0 && completed === 0;

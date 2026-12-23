@@ -56,8 +56,45 @@
         density="comfortable"
         :aria-label="$t('call.start')"
         :title="$t('call.start')"
+        :disabled="otherBlocked"
         :to="{ name: 'call', params: { conversationId } }"
       />
+      <!-- Chat privado: bloquear o denunciar a la otra persona -->
+      <v-menu v-if="!isGroup && otherUser" location="bottom end">
+        <template #activator="{ props: menuProps }">
+          <v-btn
+            v-bind="menuProps"
+            icon="mdi-dots-vertical"
+            variant="text"
+            density="comfortable"
+            :aria-label="$t('moderation.menu')"
+            data-test="chat-menu"
+          />
+        </template>
+        <v-list density="compact">
+          <v-list-item
+            v-if="!otherBlocked"
+            prepend-icon="mdi-cancel"
+            :title="$t('moderation.block')"
+            data-test="chat-block"
+            @click="askBlock(otherUser)"
+          />
+          <v-list-item
+            v-else
+            prepend-icon="mdi-lock-open-variant-outline"
+            :title="$t('moderation.unblock')"
+            data-test="chat-unblock"
+            @click="unblockUser(otherUser)"
+          />
+          <v-list-item
+            prepend-icon="mdi-flag-outline"
+            :title="$t('moderation.report')"
+            base-color="error"
+            data-test="chat-report"
+            @click="openReportUser(otherUser)"
+          />
+        </v-list>
+      </v-menu>
       <v-btn
         v-if="isGroup"
         icon="mdi-account-group-outline"
@@ -73,6 +110,8 @@
       v-if="isGroup"
       v-model="membersDialog"
       :conversation="currentConversation"
+      @report="openReportUser"
+      @block="askBlock"
     />
 
     <!-- Área de mensajes -->
@@ -145,6 +184,7 @@
             :status="isOwnMessage(message) ? chatStore.getMessageStatus(message) : ''"
             :highlighted="highlightedId === message.id"
             @reply="handleReply"
+            @report="openReportMessage"
             @edit="handleEdit"
             @delete="handleDelete"
             @jump="jumpToMessage"
@@ -187,7 +227,14 @@
         />
       </div>
 
+      <!-- Chat privado con alguien bloqueado: en lugar del campo, el aviso -->
+      <div v-if="otherBlocked" class="blocked-banner" data-test="blocked-banner">
+        <v-icon icon="mdi-cancel" size="18" />
+        <span>{{ $t('moderation.blockedBanner') }}</span>
+        <v-btn size="small" variant="tonal" color="primary" @click="unblockUser(otherUser)">{{ $t('moderation.unblock') }}</v-btn>
+      </div>
       <MessageInput
+        v-else
         ref="messageInput"
         :placeholder="$t('chat.typeMessage')"
         :has-voice-capability="!editingMessage"
@@ -197,11 +244,37 @@
         @change="handleTyping"
         @keydown.esc="cancelComposerContext"
         @ocr="ocrDialog = true"
+        :can-create-poll="isGroup && !editingMessage"
+        @poll="pollDialog = true"
       />
     </div>
 
+    <!-- Denunciar un mensaje o a un usuario -->
+    <ReportDialog v-model="reportDialog" :target="reportTarget" />
+
+    <!-- Confirmar bloqueo -->
+    <v-dialog v-model="blockDialog" max-width="420">
+      <v-card>
+        <v-card-title class="text-wrap">{{ $t('moderation.blockConfirmTitle', { name: blockCandidateName }) }}</v-card-title>
+        <v-card-text>{{ $t('moderation.blockConfirmText') }}</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="blockDialog = false">{{ $t('common.cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" :loading="blocking" data-test="block-confirm" @click="confirmBlock">{{ $t('moderation.block') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Documento escaneado a texto (cuentas empresariales) -->
     <DocumentOcrDialog v-model="ocrDialog" @use-text="useOcrText" />
+
+    <!-- Encuesta (solo grupos) -->
+    <CreatePollDialog
+      v-if="isGroup && conversationId"
+      v-model="pollDialog"
+      :conversation-id="conversationId"
+      @created="onPollCreated"
+    />
 
     <!-- Foto de perfil en grande -->
     <v-dialog v-model="photoViewer" max-width="480">
@@ -250,6 +323,9 @@ import MessageInput from '@/components/chat/MessageInput.vue';
 import MessageBubble from '@/components/chat/MessageBubble.vue';
 import GroupMembersDialog from '@/components/chat/GroupMembersDialog.vue';
 import DocumentOcrDialog from '@/components/chat/DocumentOcrDialog.vue';
+import CreatePollDialog from '@/components/chat/CreatePollDialog.vue';
+import ReportDialog from '@/components/chat/ReportDialog.vue';
+import { useBlockStore } from '@/stores/blockStore';
 import { compressImage } from '@/utils/imageCompression';
 import { resolveMediaUrl } from '@/utils/media';
 import {
@@ -259,6 +335,7 @@ import {
   formatRelativeTime,
   getMessagePreview,
   getConversationColor,
+  getUserDisplayName,
 } from '@/utils/conversationDisplay';
 
 // ============================================
@@ -293,6 +370,14 @@ let isLocalUserTyping = false;
 
 const messageInput = ref(null);
 const ocrDialog = ref(false);
+const pollDialog = ref(false);
+
+// La encuesta recién creada: se muestra enseguida (el aviso por socket llega igual y no se duplica)
+const onPollCreated = ({ message }) => {
+  if (!message) return;
+  chatStore.addTextMessage({ message, conversationId: message.conversation_id, clientMessageId: null });
+  conversationStore.handleNewMessage(message.conversation_id, message);
+};
 
 // Texto extraído de un documento: queda en el cuadro de mensaje para revisarlo antes de enviar
 const MAX_MESSAGE_LENGTH = 5000;
@@ -330,6 +415,69 @@ const currentConversation = computed(() => conversationStore.conversationsById[c
 const isGroup = computed(() => currentConversation.value?.type === 'group');
 
 const otherUser = computed(() => getOtherUser(currentConversation.value, currentUserId.value));
+
+// ============================================
+// MODERACIÓN: bloquear y denunciar
+// ============================================
+const blockStore = useBlockStore();
+// Chat privado con alguien que bloqueé: no se puede escribir ni llamar
+const otherBlocked = computed(() => !isGroup.value && blockStore.isBlocked(otherUser.value?.id));
+
+const reportDialog = ref(false);
+const reportTarget = ref(null);
+const blockDialog = ref(false);
+const blockCandidate = ref(null);
+const blocking = ref(false);
+const blockCandidateName = computed(() => getUserDisplayName(blockCandidate.value));
+
+const openReportMessage = (message) => {
+  const sender = message.sender || { id: message.sender_id };
+  reportTarget.value = {
+    type: 'message',
+    messageId: message.id,
+    userId: message.sender_id,
+    name: getUserDisplayName(sender),
+    user: sender,
+  };
+  reportDialog.value = true;
+};
+
+const openReportUser = (user) => {
+  if (!user?.id) return;
+  reportTarget.value = { type: 'user', userId: user.id, name: getUserDisplayName(user), user };
+  reportDialog.value = true;
+};
+
+const askBlock = (user) => {
+  if (!user?.id) return;
+  blockCandidate.value = user;
+  blockDialog.value = true;
+};
+
+const confirmBlock = async () => {
+  const user = blockCandidate.value;
+  if (!user || blocking.value) return;
+  blocking.value = true;
+  try {
+    await blockStore.block(user);
+    snackbar?.success(t('moderation.blocked', { name: getUserDisplayName(user) }));
+    blockDialog.value = false;
+  } catch {
+    snackbar?.error(t('moderation.errors.generic'));
+  } finally {
+    blocking.value = false;
+  }
+};
+
+const unblockUser = async (user) => {
+  if (!user?.id) return;
+  try {
+    await blockStore.unblock(user.id);
+    snackbar?.success(t('moderation.unblocked', { name: getUserDisplayName(user) }));
+  } catch {
+    snackbar?.error(t('moderation.errors.generic'));
+  }
+};
 
 const conversationTitle = computed(() =>
   currentConversation.value ? getConversationTitle(currentConversation.value, currentUserId.value) : t('chat.chat')
@@ -621,7 +769,9 @@ const sendFiles = async (files) => {
     } catch (error) {
       console.error('Error al enviar archivo:', error);
       const status = error?.response?.status;
-      const reason = status === 415 ? t('chat.attach.notAllowed', { name: original.name })
+      const code = error?.response?.data?.error;
+      const reason = ['blocked', 'blocked_by_you'].includes(code) ? t(`moderation.errors.${code}`)
+        : status === 415 ? t('chat.attach.notAllowed', { name: original.name })
         : status === 413 ? t('chat.attach.tooLarge', { name: original.name, max: MAX_FILE_MB })
           : t('chat.attach.error', { name: original.name });
       snackbar?.error(reason);
@@ -670,6 +820,7 @@ const openConversation = async (id) => {
 // ============================================
 
 onMounted(async () => {
+  blockStore.load();
   if (conversationId.value) {
     await openConversation(conversationId.value);
   }
@@ -953,5 +1104,19 @@ watch(() => conversationId.value, async (newId, oldId) => {
     background: rgba(0, 0, 0, 0.45);
     color: #fff;
   }
+}
+
+// Chat privado con alguien bloqueado: aviso en lugar del campo de texto
+.blocked-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.9rem;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  background: rgba(var(--v-theme-on-surface), 0.06);
 }
 </style>

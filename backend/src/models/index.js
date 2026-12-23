@@ -26,6 +26,9 @@ const sequelize = new Sequelize(
       underscored: true,
       paranoid: false,
       freezeTableName: true,
+      // Las tablas que crea sync() deben aceptar emojis y cualquier alfabeto (como las de migrations/)
+      charset: 'utf8mb4',
+      collate: 'utf8mb4_unicode_ci',
     },
   }
 );
@@ -117,6 +120,17 @@ if (models.Message) {
   models.Message.hasMany(models.MessageVoiceTranslation, { foreignKey: 'message_id', as: 'voiceTranslations', constraints: false });
 }
 
+// Encuestas de grupo (el mensaje del chat que las muestra apunta a la encuesta)
+if (models.Poll) {
+  models.Message.hasOne(models.Poll, { foreignKey: 'message_id', as: 'poll', constraints: false });
+  models.Poll.belongsTo(models.Message, { foreignKey: 'message_id', as: 'message', constraints: false });
+  models.Poll.belongsTo(models.User, { foreignKey: 'author_id', as: 'author', constraints: false });
+  models.Poll.hasMany(models.PollOption, { foreignKey: 'poll_id', as: 'options', constraints: false });
+  models.Poll.hasMany(models.PollVote, { foreignKey: 'poll_id', as: 'votes', constraints: false });
+  models.PollOption.belongsTo(models.Poll, { foreignKey: 'poll_id', as: 'poll', constraints: false });
+  models.PollVote.belongsTo(models.User, { foreignKey: 'user_id', as: 'user', constraints: false });
+}
+
 // Relaciones de MessageVoiceTranslation
 if (models.MessageVoiceTranslation) {
   models.MessageVoiceTranslation.belongsTo(models.Message, { foreignKey: 'message_id', as: 'message', constraints: false });
@@ -183,13 +197,53 @@ const sync = async (options = {}) => {
 };
 
 /**
+ * Las tablas creadas por sync() antes de fijar el charset tomaron el de la base del hosting
+ * (puede no ser utf8mb4): ahí un emoji o un texto en japonés hace fallar el INSERT.
+ * Se convierten una sola vez; si ya están en utf8mb4 no se toca nada.
+ * @param {Array} tableModels - Modelos de las tablas creadas con sync()
+ */
+const convertToUtf8mb4 = async (tableModels) => {
+  if (sequelize.getDialect() !== 'mysql') return;
+  const names = tableModels.filter(Boolean).map(model => model.getTableName());
+  const rows = await sequelize.query(
+    `SELECT TABLE_NAME AS name, TABLE_COLLATION AS collation FROM information_schema.TABLES
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (:names)`,
+    { replacements: { names }, type: Sequelize.QueryTypes.SELECT }
+  );
+  for (const { name, collation } of rows) {
+    if (String(collation || '').startsWith('utf8mb4')) continue;
+    try {
+      await sequelize.query(`ALTER TABLE \`${name}\` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      console.log(`✅ Tabla ${name}: ${collation} -> utf8mb4`);
+    } catch (error) {
+      console.error(`⚠️ No se pudo convertir ${name} a utf8mb4: ${error.message}`);
+    }
+  }
+};
+
+/**
  * Aplica los cambios de esquema que el código necesita y que una base existente puede no tener
- * (equivale a migrations/002 a 010). Es idempotente: si ya están, no hace nada.
+ * (equivale a migrations/002 a 014). Es idempotente: si ya están, no hace nada.
  * Así basta con subir el código al hosting, sin correr SQL a mano.
  */
 const ensureSchema = async () => {
   const queryInterface = sequelize.getQueryInterface();
   const messageColumns = await queryInterface.describeTable('messages');
+
+  // Tipos de mensaje: se suma 'poll' (encuestas). describeTable devuelve "ENUM('text',...)"
+  if (sequelize.getDialect() === 'mysql' && messageColumns.message_type) {
+    const { MESSAGE_TYPES } = require('./Message');
+    const current = String(messageColumns.message_type.type || '').toLowerCase();
+    const missing = MESSAGE_TYPES.filter(type => !current.includes(`'${type}'`));
+    if (missing.length) {
+      await queryInterface.changeColumn('messages', 'message_type', {
+        type: Sequelize.DataTypes.ENUM(...MESSAGE_TYPES),
+        allowNull: false,
+        defaultValue: 'text',
+      });
+      console.log(`✅ Columna messages.message_type ampliada (${missing.join(', ')})`);
+    }
+  }
 
   if (!messageColumns.transcription_segments) {
     await queryInterface.addColumn('messages', 'transcription_segments', {
@@ -265,14 +319,34 @@ const ensureSchema = async () => {
     console.log('✅ Columna users.password_changed_at creada');
   }
 
-  // Videollamadas: idioma de los subtítulos
-  if (!userColumns.subtitle_language) {
-    await queryInterface.addColumn('users', 'subtitle_language', {
-      type: Sequelize.DataTypes.ENUM('es', 'en', 'fr', 'it', 'de', 'zh'),
+  // Moderación: suspensión temporal de la cuenta
+  if (!userColumns.suspended_until) {
+    await queryInterface.addColumn('users', 'suspended_until', {
+      type: Sequelize.DataTypes.DATE,
       allowNull: true,
       defaultValue: null,
     });
+    console.log('✅ Columna users.suspended_until creada');
+  }
+
+  // Videollamadas: idioma de los subtítulos
+  // (son los de config.livekit.subtitleLanguages: si se agregan idiomas, la columna se amplía sola)
+  const subtitleColumn = {
+    type: Sequelize.DataTypes.ENUM(...config.livekit.subtitleLanguages),
+    allowNull: true,
+    defaultValue: null,
+  };
+  if (!userColumns.subtitle_language) {
+    await queryInterface.addColumn('users', 'subtitle_language', subtitleColumn);
     console.log('✅ Columna users.subtitle_language creada');
+  } else if (sequelize.getDialect() === 'mysql') {
+    // describeTable devuelve el tipo como "ENUM('es','en',...)"
+    const current = String(userColumns.subtitle_language.type || '').toLowerCase();
+    const missing = config.livekit.subtitleLanguages.filter(code => !current.includes(`'${code}'`));
+    if (missing.length) {
+      await queryInterface.changeColumn('users', 'subtitle_language', subtitleColumn);
+      console.log(`✅ Columna users.subtitle_language ampliada (${missing.join(', ')})`);
+    }
   }
 
   // Tablas nuevas: sync() solo crea la tabla si no existe (no modifica una existente)
@@ -300,6 +374,21 @@ const ensureSchema = async () => {
   await models.PracticeLog.sync();
   // Sala "Aprender" (migrations/010)
   await models.LearnItem.sync();
+  // Asistente de IA (migrations/011)
+  await models.AiMessage.sync();
+  // Encuestas de grupo (migrations/013)
+  await models.Poll.sync();
+  await models.PollOption.sync();
+  await models.PollVote.sync();
+  // Moderación: bloqueos y denuncias (migrations/014)
+  await models.UserBlock.sync();
+  await models.Report.sync();
+  await convertToUtf8mb4([
+    models.PushSubscription, models.MessageVoiceTranslation, models.PasswordResetToken,
+    models.Plan, models.Organization, models.OrganizationInvitation, models.AdminAuditLog,
+    models.VoicePractice, models.PracticeLog, models.LearnItem, models.AiMessage,
+    models.Poll, models.PollOption, models.PollVote, models.UserBlock, models.Report,
+  ]);
   await seedPlans();
   await promoteSuperadmins();
 

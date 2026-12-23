@@ -11,7 +11,11 @@ import { useAuthStore } from './authStore';
 import { useChatStore } from './chatStore';
 import { useConversationStore } from './conversationStore';
 import { useCallStore } from './callStore';
+import { usePollStore } from './pollStore';
 import { t } from '@/i18n';
+
+// Envío rechazado por un bloqueo (chat privado): el motivo se muestra traducido
+const MODERATION_CODES = ['blocked', 'blocked_by_you'];
 
 /**
  * @typedef {Object} SocketState
@@ -215,6 +219,11 @@ export const useSocketStore = defineStore('socket', () => {
       conversationStore.handleNewMessage(data.conversationId, data.message);
     });
 
+    // Evento: votaron o se cerró una encuesta (solo totales, nunca quién votó)
+    socket.value.on('poll_updated', (data) => {
+      usePollStore().applyUpdate(data);
+    });
+
     // Evento: un mensaje fue editado
     socket.value.on('message_updated', (data) => {
       chatStore.applyMessageUpdate(data.message);
@@ -399,7 +408,7 @@ export const useSocketStore = defineStore('socket', () => {
     return new Promise((resolve, reject) => {
       socket.value.timeout(15000).emit('text_message', messageData, (timeoutError, response) => {
         if (timeoutError) return reject(new Error(t('errors.sendNotConfirmed')));
-        if (response?.error) return reject(new Error(response.error));
+        if (response?.error) return reject(new Error(MODERATION_CODES.includes(response.code) ? t(`moderation.errors.${response.code}`) : response.error));
         resolve(response);
       });
     });
@@ -416,7 +425,7 @@ export const useSocketStore = defineStore('socket', () => {
       // Más margen que el texto: el audio viaja en base64 y puede pesar varios MB
       socket.value.timeout(60000).emit('audio_message', messageData, (timeoutError, response) => {
         if (timeoutError) return reject(new Error(t('errors.audioNotConfirmed')));
-        if (response?.error) return reject(new Error(response.error));
+        if (response?.error) return reject(new Error(MODERATION_CODES.includes(response.code) ? t(`moderation.errors.${response.code}`) : response.error));
         resolve(response);
       });
     });

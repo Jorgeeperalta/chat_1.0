@@ -5,14 +5,14 @@
 
 // Textos en el idioma del teléfono (los mismos idiomas que la app)
 const TEXTS = {
-  es: { newMessage: 'Tienes un mensaje nuevo', audio: 'Mensaje de voz', image: 'Foto', video: 'Video', file: 'Archivo', call: 'Videollamada entrante', missed_call: 'Videollamada perdida' },
-  en: { newMessage: 'You have a new message', audio: 'Voice message', image: 'Photo', video: 'Video', file: 'File', call: 'Incoming video call', missed_call: 'Missed video call' },
-  pt: { newMessage: 'Você tem uma nova mensagem', audio: 'Mensagem de voz', image: 'Foto', video: 'Vídeo', file: 'Arquivo', call: 'Videochamada recebida', missed_call: 'Videochamada perdida' },
-  fr: { newMessage: 'Vous avez un nouveau message', audio: 'Message vocal', image: 'Photo', video: 'Vidéo', file: 'Fichier', call: 'Appel vidéo entrant', missed_call: 'Appel vidéo manqué' },
-  de: { newMessage: 'Du hast eine neue Nachricht', audio: 'Sprachnachricht', image: 'Foto', video: 'Video', file: 'Datei', call: 'Eingehender Videoanruf', missed_call: 'Verpasster Videoanruf' },
-  it: { newMessage: 'Hai un nuovo messaggio', audio: 'Messaggio vocale', image: 'Foto', video: 'Video', file: 'File', call: 'Videochiamata in arrivo', missed_call: 'Videochiamata persa' },
+  es: { poll: "Encuesta", newMessage: 'Tienes un mensaje nuevo', audio: 'Mensaje de voz', image: 'Foto', video: 'Video', file: 'Archivo', call: 'Videollamada entrante', missed_call: 'Videollamada perdida' },
+  en: { poll: "Poll", newMessage: 'You have a new message', audio: 'Voice message', image: 'Photo', video: 'Video', file: 'File', call: 'Incoming video call', missed_call: 'Missed video call' },
+  pt: { poll: "Enquete", newMessage: 'Você tem uma nova mensagem', audio: 'Mensagem de voz', image: 'Foto', video: 'Vídeo', file: 'Arquivo', call: 'Videochamada recebida', missed_call: 'Videochamada perdida' },
+  fr: { poll: "Sondage", newMessage: 'Vous avez un nouveau message', audio: 'Message vocal', image: 'Photo', video: 'Vidéo', file: 'Fichier', call: 'Appel vidéo entrant', missed_call: 'Appel vidéo manqué' },
+  de: { poll: "Umfrage", newMessage: 'Du hast eine neue Nachricht', audio: 'Sprachnachricht', image: 'Foto', video: 'Video', file: 'Datei', call: 'Eingehender Videoanruf', missed_call: 'Verpasster Videoanruf' },
+  it: { poll: "Sondaggio", newMessage: 'Hai un nuovo messaggio', audio: 'Messaggio vocale', image: 'Foto', video: 'Video', file: 'File', call: 'Videochiamata in arrivo', missed_call: 'Videochiamata persa' },
 };
-const ICONS = { audio: '🎤', image: '📷', video: '🎥', file: '📎', call: '📹', missed_call: '📵' };
+const ICONS = { poll: '📊', audio: '🎤', image: '📷', video: '🎥', file: '📎', call: '📹', missed_call: '📵' };
 const text = (key) => {
   const language = String(self.navigator?.language || 'en').toLowerCase().split('-')[0];
   return (TEXTS[language] || TEXTS.en)[key];

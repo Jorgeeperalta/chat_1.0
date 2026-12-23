@@ -35,6 +35,9 @@ api.interceptors.request.use((config) => {
 });
 
 // Interceptor para manejar errores de respuesta
+// El login lee esta marca para explicar por qué se cerró la sesión
+export const SUSPENDED_KEY = 'converxar_suspended_until';
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -68,6 +71,17 @@ api.interceptors.response.use(
       }
     }
     
+    // Cuenta suspendida por moderación: se cierra la sesión y el login muestra hasta cuándo.
+    // (El propio logout también responde 403: no se vuelve a entrar acá)
+    if (error.response?.status === 403 && error.response.data?.error === 'account_suspended' && !isAuthSessionRequest) {
+      // Con sesión abierta: se cierra y el login lo explica (el login fallido lo explica solo)
+      if (authStore.isAuthenticated) {
+        try { sessionStorage.setItem(SUSPENDED_KEY, error.response.data.suspended_until || ''); } catch { /* sin almacenamiento */ }
+        authStore.logout();
+      }
+      return Promise.reject(error);
+    }
+
     // Pedidos en segundo plano ({ silent: true }): el que llama maneja el error, sin avisos
     if (error.config?.silent) return Promise.reject(error);
 

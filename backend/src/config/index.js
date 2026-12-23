@@ -133,6 +133,9 @@ const config = {
     sttModel: process.env.MISTRAL_STT_MODEL || 'voxtral-mini-transcribe-3',
     // Modo práctica (traducción + guía de pronunciación por frase): pide un modelo más capaz
     practiceModel: process.env.MISTRAL_PRACTICE_MODEL || 'mistral-medium-latest',
+    // Asistente de IA (tutor de idiomas y ayuda de la app)
+    assistantModel: process.env.MISTRAL_ASSISTANT_MODEL || 'mistral-medium-latest',
+    assistantDailyLimit: parseInt(process.env.AI_DAILY_LIMIT, 10) || 30,
     ttsModel: process.env.MISTRAL_TTS_MODEL || 'voxtral-mini-tts-3-0',
     // Voces propias por idioma y género, p. ej. {"es":{"male":"<id de una voz guardada>"}}
     ttsVoices: parseJson(process.env.MISTRAL_TTS_VOICES, {}),
@@ -176,6 +179,8 @@ const config = {
     apiSecret: process.env.LIVEKIT_API_SECRET || null,
     // Nombre del agente de subtítulos (agent/): se despacha explícitamente a cada sala
     agentName: process.env.LIVEKIT_AGENT_NAME || 'converxar-captions',
+    // Idiomas de subtítulos que ofrece la app (y el agente): columna users.subtitle_language
+    subtitleLanguages: ['es', 'en', 'pt', 'fr', 'it', 'de', 'ru', 'zh', 'ja'],
     tokenTtl: process.env.LIVEKIT_TOKEN_TTL || '4h',
     // Sala vacía: se cierra sola a los N segundos
     emptyTimeoutSeconds: parseInt(process.env.LIVEKIT_EMPTY_TIMEOUT_SECONDS, 10) || 300,

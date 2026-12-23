@@ -6,6 +6,7 @@
 
 const { DataTypes } = require('sequelize');
 const bcrypt = require('bcryptjs');
+const config = require('../config');
 
 /**
  * @typedef {Object} UserAttributes
@@ -127,6 +128,13 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: true,
         field: 'is_active',
       },
+      // Moderación: hasta cuándo está suspendida la cuenta (null = no lo está)
+      suspended_until: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        defaultValue: null,
+        field: 'suspended_until',
+      },
       // Voz con la que se leen sus notas de voz traducidas a otro idioma (null = la que haya)
       voice_gender: {
         type: DataTypes.ENUM('female', 'male'),
@@ -155,7 +163,7 @@ module.exports = (sequelize, DataTypes) => {
       },
       // Idioma de los subtítulos en las videollamadas (null = el de la cuenta, si está disponible)
       subtitle_language: {
-        type: DataTypes.ENUM('es', 'en', 'fr', 'it', 'de', 'zh'),
+        type: DataTypes.ENUM(...config.livekit.subtitleLanguages),
         allowNull: true,
         defaultValue: null,
         field: 'subtitle_language',

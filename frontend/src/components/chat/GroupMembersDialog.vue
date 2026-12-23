@@ -99,6 +99,41 @@
               <v-chip v-if="member.UserConversation?.role === 'admin'" size="x-small" color="primary" variant="tonal" class="mr-1">
                 {{ $t('chat.admin') }}
               </v-chip>
+              <!-- Otro integrante: denunciar o bloquear (en el grupo se siguen viendo) -->
+              <v-menu v-if="!isMe(member)" location="bottom end">
+                <template #activator="{ props: menuProps }">
+                  <v-btn
+                    v-bind="menuProps"
+                    icon="mdi-dots-vertical"
+                    variant="text"
+                    size="small"
+                    :aria-label="$t('moderation.menu')"
+                    data-test="member-menu"
+                  />
+                </template>
+                <v-list density="compact">
+                  <v-list-item
+                    v-if="blockStore.isBlocked(member.id)"
+                    prepend-icon="mdi-lock-open-variant-outline"
+                    :title="$t('moderation.unblock')"
+                    @click="unblockMember(member)"
+                  />
+                  <v-list-item
+                    v-else
+                    prepend-icon="mdi-cancel"
+                    :title="$t('moderation.block')"
+                    data-test="member-block"
+                    @click="emit('block', member)"
+                  />
+                  <v-list-item
+                    prepend-icon="mdi-flag-outline"
+                    :title="$t('moderation.report')"
+                    base-color="error"
+                    data-test="member-report"
+                    @click="emit('report', member)"
+                  />
+                </v-list>
+              </v-menu>
               <v-btn
                 v-if="canRemove(member)"
                 icon="mdi-account-remove"
@@ -109,6 +144,7 @@
                 :disabled="busyId != null"
                 :aria-label="$t('chat.removeFromGroup')"
                 :title="$t('chat.removeFromGroup')"
+                data-test="member-remove"
                 @click="memberToRemove = member"
               />
             </template>
@@ -140,6 +176,7 @@ import api from '@/services/api';
 import { useAuthStore } from '@/stores/authStore';
 import { useConversationStore } from '@/stores/conversationStore';
 import { getUserDisplayName, getInitials, getAvatarColor } from '@/utils/conversationDisplay';
+import { useBlockStore } from '@/stores/blockStore';
 
 // Igual que en NewConversationView: búsqueda exacta por nombre de usuario
 const MIN_USERNAME_LENGTH = 3;
@@ -156,7 +193,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['update:modelValue']);
+const emit = defineEmits(['update:modelValue', 'report', 'block']);
 
 const { t } = useI18n();
 const { smAndDown } = useDisplay();
@@ -180,6 +217,17 @@ let lookupSeq = 0;
 const members = computed(() => props.conversation?.users || []);
 
 const isMe = (user) => Number(user?.id) === Number(authStore.user?.id);
+
+// Bloquear se confirma en la conversación (evento 'block'); desbloquear es directo
+const blockStore = useBlockStore();
+const unblockMember = async (member) => {
+  try {
+    await blockStore.unblock(member.id);
+    snackbar?.success(t('moderation.unblocked', { name: getUserDisplayName(member) }));
+  } catch {
+    snackbar?.error(t('moderation.errors.generic'));
+  }
+};
 
 const isAdmin = computed(() => conversationStore.getMembership(props.conversation).role === 'admin');
 

@@ -17,6 +17,20 @@ const pushService = require('../services/pushService');
 const receiptService = require('../services/receiptService');
 const voicePipelineService = require('../services/voicePipelineService');
 const practiceService = require('../services/practiceService');
+const pollService = require('../services/pollService');
+const blockService = require('../services/blockService');
+
+/** Chat privado con alguien bloqueado (en cualquier dirección): 403 y no se envía */
+const rejectIfBlocked = async (req, res) => {
+  try {
+    await blockService.assertCanContact(req.params.conversationId, req.userId);
+    return false;
+  } catch (error) {
+    if (!(error instanceof blockService.ModerationError)) throw error;
+    res.status(error.status).json({ error: error.code, message: blockService.BLOCK_MESSAGES[error.code] });
+    return true;
+  }
+};
 const { getAttachmentType, sanitizeFileName } = require('../utils/attachmentTypes');
 const multer = require('multer');
 
@@ -189,6 +203,7 @@ router.post(
 
       const { conversationId } = req.params;
       const { content, language_code, original_language_id, reply_to_message_id } = req.body;
+      if (await rejectIfBlocked(req, res)) return;
 
       let replyToMessageId;
       try {
@@ -295,6 +310,7 @@ router.post(
 
       const { conversationId } = req.params;
       const { duration, language_code } = req.body;
+      if (await rejectIfBlocked(req, res)) return;
       const { mimetype } = req.file;
 
       // Validar MIME type
@@ -410,6 +426,7 @@ router.post(
 
       const { conversationId } = req.params;
       const caption = (req.body.content || '').trim() || null;
+      if (await rejectIfBlocked(req, res)) return;
 
       let replyToMessageId;
       try {
@@ -721,6 +738,18 @@ router.delete(
           error: 'Forbidden',
           message: 'No tienes permisos para eliminar este mensaje',
         });
+      }
+
+      // Una encuesta solo se borra si nadie votó (y se borra junto con su mensaje)
+      if (message.message_type === 'poll') {
+        try {
+          await pollService.removeForMessage(message.id);
+        } catch (error) {
+          if (error instanceof pollService.PollError) {
+            return res.status(error.status).json({ error: error.code, message: 'La encuesta ya tiene votos: no se puede eliminar' });
+          }
+          throw error;
+        }
       }
 
       // Eliminar mensaje (soft delete)

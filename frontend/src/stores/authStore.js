@@ -327,7 +327,13 @@ export const useAuthStore = defineStore('auth', () => {
   const changePassword = async (data) => {
     try {
       isLoading.value = true;
-      await api.patch('/api/auth/change-password', data);
+      const response = await api.patch('/api/auth/change-password', data);
+      // El servidor cierra las demás sesiones: este dispositivo sigue con los tokens nuevos
+      if (response?.data?.tokens) {
+        tokens.value = response.data.tokens;
+        saveAuth();
+        setTokenExpiry(response.data.tokens.expiresIn);
+      }
       isLoading.value = false;
       return true;
     } catch (err) {

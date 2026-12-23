@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Translator, baseLanguage } from '../src/translator.js';
-import { buildCaptions, requestedLanguages } from '../src/captions.js';
+import { TrackKind, TrackSource } from '@livekit/rtc-node';
+import { InterimThrottle, buildCaptions, encodeInterim, isSpeechTrack, requestedLanguages } from '../src/captions.js';
 
 // LLM falso: cuenta llamadas y devuelve "[idioma] texto"
 const fakeLlm = ({ delayMs = 0, failFor = [] } = {}) => {
@@ -95,4 +96,37 @@ test('el LLM que tarda más que el límite se corta', async () => {
   const started = Date.now();
   await assert.rejects(translator.translate('Hola', 'en'));
   assert.ok(Date.now() - started < 1000);
+});
+
+test('solo se subtitula el micrófono: el audio de la pantalla compartida no reemplaza la voz', () => {
+  assert.equal(isSpeechTrack(TrackKind.KIND_AUDIO, TrackSource.SOURCE_MICROPHONE), true);
+  assert.equal(isSpeechTrack(TrackKind.KIND_AUDIO, TrackSource.SOURCE_SCREENSHARE_AUDIO), false);
+  assert.equal(isSpeechTrack(TrackKind.KIND_VIDEO, TrackSource.SOURCE_CAMERA), false);
+  assert.equal(isSpeechTrack(TrackKind.KIND_VIDEO, TrackSource.SOURCE_SCREENSHARE), false);
+  // Fuente desconocida (otros clientes): se la toma como voz
+  assert.equal(isSpeechTrack(TrackKind.KIND_AUDIO, undefined), true);
+  assert.equal(isSpeechTrack(TrackKind.KIND_AUDIO, TrackSource.SOURCE_UNKNOWN), true);
+});
+
+test('interims: solo si el texto cambió y pasó el intervalo; se reinicia con cada frase', () => {
+  const throttle = new InterimThrottle(250);
+  assert.equal(throttle.shouldSend('Hola', 1000), true);
+  assert.equal(throttle.shouldSend('Hola', 2000), false, 'mismo texto');
+  assert.equal(throttle.shouldSend('Hola, cómo', 1100), false, 'antes del intervalo');
+  assert.equal(throttle.shouldSend('Hola, cómo', 1300), true);
+  assert.equal(throttle.shouldSend('', 5000), false, 'vacío');
+  throttle.reset();
+  assert.equal(throttle.shouldSend('Hola, cómo', 1310), true, 'frase nueva: sale enseguida aunque el texto se repita');
+});
+
+test('interims: el mensaje lleva el id de la frase, quién habla y el texto original', () => {
+  const bytes = encodeInterim({ segmentId: 'SG_1', speaker: { identity: 'user-6', name: 'Ana' }, text: 'Mañana vamos', language: 'es' });
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), {
+    type: 'interim',
+    segment_id: 'SG_1',
+    speaker_identity: 'user-6',
+    speaker_name: 'Ana',
+    original_language: 'es',
+    text: 'Mañana vamos',
+  });
 });

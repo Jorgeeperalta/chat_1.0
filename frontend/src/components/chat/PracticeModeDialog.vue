@@ -121,7 +121,8 @@ const load = async () => {
   loading.value = true;
   const requested = language.value;
   try {
-    const { data } = await api.post(`/api/messages/${props.message.id}/practice`, { language: requested });
+    // Puede transcribir la nota y generar la práctica: más que los 30 s por defecto
+    const { data } = await api.post(`/api/messages/${props.message.id}/practice`, { language: requested }, { timeout: 2 * 60 * 1000 });
     cache.set(requested, data.practice.segments);
     if (language.value === requested) segments.value = data.practice.segments;
   } catch (e) {
