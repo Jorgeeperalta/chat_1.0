@@ -63,6 +63,13 @@ for (const file of ['package.json', 'package-lock.json', 'web.config']) {
 // 4. Frontend compilado -> public/ (lo sirve Express)
 copy(path.join(frontendDir, 'dist'), path.join(outDir, 'public'));
 
+// 4b. Panel de control (React) -> public/admin (converxar.com/admin)
+const panelDir = path.join(root, 'panel_de_control');
+if (fs.existsSync(path.join(panelDir, 'package.json'))) {
+  run('npm run build', panelDir);
+  copy(path.join(panelDir, 'dist'), path.join(outDir, 'public', 'admin'));
+}
+
 // 5. Carpetas con permiso de escritura en el hosting
 for (const dir of ['uploads/audio', 'uploads/images', 'uploads/files', 'logs']) {
   fs.mkdirSync(path.join(outDir, dir), { recursive: true });

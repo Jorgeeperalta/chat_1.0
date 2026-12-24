@@ -307,6 +307,9 @@ export const useAuthStore = defineStore('auth', () => {
       const response = await api.get('/api/auth/me');
       user.value = response.data.user;
       userStore.setUser(user.value);
+      // Guardar lo actualizado (p. ej. una cuenta que pasó a empresarial): si no, al abrir la
+      // app sin conexión se usaban los datos viejos del login
+      saveAuth();
       isLoading.value = false;
       return user.value;
     } catch (err) {
@@ -324,7 +327,13 @@ export const useAuthStore = defineStore('auth', () => {
   const changePassword = async (data) => {
     try {
       isLoading.value = true;
-      await api.patch('/api/auth/change-password', data);
+      const response = await api.patch('/api/auth/change-password', data);
+      // El servidor cierra las demás sesiones: este dispositivo sigue con los tokens nuevos
+      if (response?.data?.tokens) {
+        tokens.value = response.data.tokens;
+        saveAuth();
+        setTokenExpiry(response.data.tokens.expiresIn);
+      }
       isLoading.value = false;
       return true;
     } catch (err) {
@@ -353,6 +362,47 @@ export const useAuthStore = defineStore('auth', () => {
       isLoading.value = false;
       throw err;
     }
+  };
+
+  /**
+   * Sube (o reemplaza) la foto de perfil
+   * @param {File} file - Imagen ya recortada (ver cropSquareImage)
+   * @returns {Promise<User>}
+   */
+  const uploadAvatar = async (file) => {
+    const form = new FormData();
+    form.append('avatar', file, file.name);
+    const response = await api.patch(`/api/users/${user.value.id}/avatar`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 2 * 60 * 1000,
+    });
+    user.value = response.data.user;
+    userStore.setUser(user.value);
+    saveAuth();
+    return user.value;
+  };
+
+  /**
+   * Quita la foto de perfil (vuelve el avatar con iniciales)
+   * @returns {Promise<User>}
+   */
+  const removeAvatar = async () => {
+    const response = await api.delete(`/api/users/${user.value.id}/avatar`);
+    user.value = response.data.user;
+    userStore.setUser(user.value);
+    saveAuth();
+    return user.value;
+  };
+
+  /**
+   * Otro dispositivo de este usuario cambió la foto: reflejarla acá también
+   * @param {string|null} avatarUrl
+   */
+  const setAvatarUrl = (avatarUrl) => {
+    if (!user.value) return;
+    user.value = { ...user.value, avatar_url: avatarUrl };
+    userStore.setUser(user.value);
+    saveAuth();
   };
 
   /**
@@ -394,6 +444,9 @@ export const useAuthStore = defineStore('auth', () => {
     fetchUser,
     changePassword,
     updateProfile,
+    uploadAvatar,
+    removeAvatar,
+    setAvatarUrl,
     checkAuth,
   };
 });

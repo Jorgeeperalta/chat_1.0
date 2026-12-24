@@ -15,6 +15,7 @@ const { Op } = require('sequelize');
 const { models } = require('../models');
 const logger = require('../utils/logger');
 const { userRoom } = require('../utils/socketRooms');
+const pushService = require('./pushService');
 
 /**
  * Avanza un puntero solo si el nuevo ID es mayor (UPDATE condicional: sin carreras).
@@ -65,6 +66,20 @@ const markRead = async (io, userId, conversationId, messageId) => {
   const delivered = await advance('last_delivered_message_id', userId, conversationId, messageId);
   const read = await advance('last_read_message_id', userId, conversationId, messageId, { unread_count: 0 });
   if (delivered || read) await emitReceipts(io, userId, conversationId);
+  if (read) await announceRead(io, userId, conversationId);
+};
+
+/**
+ * Leyó un chat: todas sus sesiones (otro teléfono, la web) lo marcan como leído, borran la
+ * notificación de ese chat y actualizan el número del ícono de la app.
+ */
+const announceRead = async (io, userId, conversationId) => {
+  const unreadTotal = await pushService.unreadTotal(userId);
+  if (io) {
+    io.to(userRoom(userId)).emit('conversation_read', { conversationId: Number(conversationId), unreadTotal });
+  }
+  // Dispositivos con la app cerrada: por push (solo si tenían una notificación de ese chat)
+  pushService.notifyConversationReadInBackground(userId, conversationId, unreadTotal);
 };
 
 /**
@@ -100,6 +115,9 @@ const onNewMessage = async ({ io, message }) => {
     where: { conversation_id: conversationId, left_at: null },
     attributes: ['user_id'],
   });
+
+  // Quien responde ya vio el chat: lo que tenía sin leer ahí queda leído
+  await markRead(io, message.sender_id, conversationId, message.id);
 
   for (const { user_id: userId } of members) {
     if (Number(userId) === Number(message.sender_id)) continue;

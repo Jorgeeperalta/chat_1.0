@@ -27,6 +27,16 @@ const messageRoutes = require('./routes/messageRoutes');
 const languageRoutes = require('./routes/languageRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const pushRoutes = require('./routes/pushRoutes');
+const documentRoutes = require('./routes/documentRoutes');
+const mailService = require('./services/mailService');
+const callRoutes = require('./routes/callRoutes');
+const learnRoutes = require('./routes/learnRoutes');
+const aiRoutes = require('./routes/aiRoutes');
+const pollRoutes = require('./routes/pollRoutes');
+const moderationRoutes = require('./routes/moderationRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const invitationRoutes = require('./routes/invitationRoutes');
+const livekitService = require('./services/livekitService');
 
 // Importar middleware
 const { errorHandler } = require('./middleware/errorHandler');
@@ -82,7 +92,13 @@ if (config.security.helmetEnabled) {
         'media-src': ["'self'", 'blob:', 'data:'],
         'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         'font-src': ["'self'", 'data:', 'https://fonts.gstatic.com'],
-        'connect-src': ["'self'", 'ws:', 'wss:'],
+        // Videollamadas: además del WebSocket, livekit-client pide por https al servidor de
+        // LiveKit (validación y lista de regiones de LiveKit Cloud)
+        'connect-src': [
+          "'self'", 'ws:', 'wss:',
+          ...(config.livekit.url ? [config.livekit.url.replace(/^ws(s?):\/\//, 'http$1://')] : []),
+          'https://*.livekit.cloud',
+        ],
         'upgrade-insecure-requests': null,
       },
     },
@@ -130,6 +146,10 @@ app.get('/health', async (req, res) => {
     environment: config.env,
     database: dbConnected ? 'connected' : 'disconnected',
     mistral: mistralHealthy ? 'healthy' : 'unhealthy',
+    // Correo (recuperar contraseña): ok | not configured | error: ...
+    mail: mailService.getStatus(),
+    videoCalls: livekitService.isConfigured() ? 'configured' : 'not configured',
+    node: process.version,
   });
 });
 
@@ -143,6 +163,23 @@ app.use('/api/conversations', authMiddleware.verifyToken, conversationRoutes);
 app.use('/api/messages', authMiddleware.verifyToken, messageRoutes);
 app.use('/api/upload', authMiddleware.verifyToken, uploadRoutes);
 app.use('/api/push', authMiddleware.verifyToken, pushRoutes);
+app.use('/api/documents', authMiddleware.verifyToken, documentRoutes);
+// Sala "Aprender" (práctica de idioma personal)
+app.use('/api/learn', authMiddleware.verifyToken, learnRoutes);
+// Asistente de IA (tutor de idiomas y ayuda de la app)
+app.use('/api/ai', authMiddleware.verifyToken, aiRoutes);
+// Encuestas en grupos
+app.use('/api/groups', authMiddleware.verifyToken, pollRoutes);
+// Moderación: denuncias y bloqueos (la revisión de denuncias está en /api/admin/reports)
+app.use('/api/reports', authMiddleware.verifyToken, moderationRoutes.reportsRouter);
+app.use('/api/blocks', authMiddleware.verifyToken, moderationRoutes.blocksRouter);
+// Videollamadas
+app.use('/api/rooms', authMiddleware.verifyToken, callRoutes.roomsRouter);
+app.use('/api/livekit', authMiddleware.verifyToken, callRoutes.livekitRouter);
+app.use('/api/user', authMiddleware.verifyToken, callRoutes.userRouter);
+// Panel de control (superadmin y responsables de organización) e invitaciones
+app.use('/api/admin', authMiddleware.verifyToken, adminRoutes);
+app.use('/api/invitations', invitationRoutes);
 
 // Frontend compilado (producción): se sirve desde el mismo servidor, así la app,
 // la API y Socket.io comparten origen y no hace falta CORS.
@@ -163,8 +200,19 @@ if (require('fs').existsSync(frontendIndex)) {
     },
   }));
 
+  // Panel de control (React, compilado en public/admin): sus rutas devuelven su propio index.html
+  const adminIndex = path.join(frontendDir, 'admin', 'index.html');
+  if (require('fs').existsSync(adminIndex)) {
+    app.get(/^\/admin(\/.*)?$/, (req, res, next) => {
+      // Los archivos del panel (admin/assets/...) los sirve express.static de arriba
+      if (/\.[a-z0-9]+$/i.test(req.path)) return next();
+      res.set('Cache-Control', 'no-cache');
+      res.sendFile(adminIndex);
+    });
+  }
+
   // Rutas del SPA (vue-router con history): cualquier GET que no sea API devuelve index.html
-  app.get(/^\/(?!api\/|uploads\/|socket\.io\/|health$).*/, (req, res) => {
+  app.get(/^\/(?!api\/|uploads\/|socket\.io\/|health$|admin(\/|$)).*/, (req, res) => {
     res.set('Cache-Control', 'no-cache');
     res.sendFile(frontendIndex);
   });
@@ -231,7 +279,11 @@ io.on('connection', (socket) => {
 
   // Evento: usuario está escribiendo
   socket.on('typing', (data) => {
-    socket.to(String(data.conversationId)).emit('user_typing', {
+    // Solo dentro de una sala a la que entró con 'join' (que valida la membresía):
+    // si no, cualquiera podría mandar avisos de "escribiendo" a chats ajenos
+    const room = String(data?.conversationId);
+    if (!socket.rooms.has(room)) return;
+    socket.to(room).emit('user_typing', {
       userId: socket.userId,
       conversationId: data.conversationId,
       isTyping: data.isTyping,
@@ -306,12 +358,19 @@ const startServer = async () => {
   }
 
   // Iniciar servidor
+  // Probar el SMTP una vez (sin enviar nada): el resultado queda en el log y en /health
+  mailService.verifyConnection().catch(() => {});
+
   server.listen(config.port, () => {
     logger.info(`🚀 Servidor iniciado en http://localhost:${config.port}`);
     logger.info(`🔌 Socket.io disponible en ws://localhost:${config.port}${config.socket.path}`);
     logger.info(`🌍 Entorno: ${config.env}`);
     logger.info(`🗄️ Base de datos: ${config.database.host}:${config.database.port}/${config.database.name}`);
   });
+
+  // Limpieza diaria de datos vencidos (caché de traducciones, sesiones, enlaces de recuperación).
+  // Solo en producción, como el reinicio del estado en línea.
+  if (!config.isDevelopment) require('./services/cleanupService').start();
 
   // Manejo de señales de terminación
   process.on('SIGTERM', async () => {

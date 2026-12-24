@@ -39,6 +39,10 @@
             <v-list-item prepend-icon="mdi-image-multiple" :title="$t('chat.attach.gallery')" @click="openPicker('gallery')" />
             <v-list-item prepend-icon="mdi-camera" :title="$t('chat.attach.camera')" @click="openPicker('camera')" />
             <v-list-item prepend-icon="mdi-file-document-outline" :title="$t('chat.attach.document')" @click="openPicker('document')" />
+            <!-- Cuentas empresariales: pasar documentos escaneados a texto -->
+            <v-list-item v-if="isBusiness" prepend-icon="mdi-text-recognition" :title="$t('ocr.menuItem')" @click="emit('ocr')" />
+            <!-- Solo en grupos: encuesta -->
+            <v-list-item v-if="canCreatePoll" prepend-icon="mdi-poll" :title="$t('poll.menuItem')" data-test="attach-poll" @click="emit('poll')" />
           </v-list>
         </v-menu>
 
@@ -62,12 +66,10 @@
           class="action-btn"
           :disabled="disabled || isRecording"
           :aria-label="$t('chat.emoji')"
+          :title="$t('chat.emoji')"
           @click="toggleEmojiPicker"
         >
           <v-icon icon="mdi-emoticon-happy-outline" />
-          <v-tooltip activator="parent" location="top">
-            {{ $t('chat.emoji') }}
-          </v-tooltip>
         </v-btn>
       </div>
 
@@ -130,9 +132,6 @@
               :aria-label="$t('settings.language')"
             >
               <v-icon :icon="currentLanguageIcon" />
-              <v-tooltip activator="parent" location="top">
-                {{ $t('settings.language') }}
-              </v-tooltip>
             </v-btn>
           </template>
           <v-list density="compact" nav>
@@ -160,15 +159,13 @@
           :disabled="disabled"
           :color="isRecording ? 'error' : undefined"
           :aria-label="isRecording ? $t('chat.cancelAudioRecording') : $t('chat.startAudioRecording')"
+          :title="isRecording ? $t('chat.cancelAudioRecording') : $t('chat.startAudioRecording')"
           @click="isRecording ? cancelRecording() : toggleRecording()"
           @touchstart="handleTouchStart"
           @touchend="handleTouchEnd"
           @touchcancel="handleTouchCancel"
         >
           <v-icon :icon="isRecording ? 'mdi-close' : 'mdi-microphone'" />
-          <v-tooltip activator="parent" location="top">
-            {{ isRecording ? $t('chat.cancelAudioRecording') : $t('chat.startAudioRecording') }}
-          </v-tooltip>
         </v-btn>
       </div>
     </div>
@@ -184,12 +181,10 @@
       :disabled="!canSend || disabled"
       :loading="loading"
       :aria-label="$t('chat.send')"
+      :title="$t('chat.send')"
       @click="sendMessage"
     >
       <v-icon icon="mdi-send" />
-      <v-tooltip activator="parent" location="top">
-        {{ $t('chat.send') }}
-      </v-tooltip>
     </v-btn>
 
     <!-- Selector de emoji -->
@@ -246,9 +241,11 @@
 </template>
 
 <script setup>
+import { getSupportedAudioMimeType } from '@/utils/audioRecording';
 import { ref, computed, onMounted, onUnmounted, inject, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useUserStore } from '@/stores/userStore';
+import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore } from '@/stores/themeStore';
 
 // ============================================
@@ -288,6 +285,11 @@ const props = defineProps({
     type: Boolean,
     default: true,
   },
+  /** Grupos: el menú del clip ofrece crear una encuesta */
+  canCreatePoll: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 // ============================================
@@ -304,6 +306,8 @@ const emit = defineEmits([
   'focus',
   'blur',
   'change',
+  'ocr',
+  'poll',
 ]);
 
 // ============================================
@@ -319,6 +323,8 @@ const { t } = useI18n();
 // ============================================
 
 const userStore = useUserStore();
+const authStore = useAuthStore();
+const isBusiness = computed(() => authStore.user?.account_type === 'business');
 const themeStore = useThemeStore();
 
 // ============================================
@@ -351,13 +357,6 @@ let discardRecording = false;
 let isStartingRecording = false;
 let stopRequestedWhileStarting = false;
 
-// Formatos de grabación en orden de preferencia
-const AUDIO_MIME_CANDIDATES = [
-  'audio/webm;codecs=opus',
-  'audio/webm',
-  'audio/ogg;codecs=opus',
-  'audio/mp4',
-];
 const MIN_RECORDING_MS = 700;
 const MAX_RECORDING_SECONDS = parseInt(import.meta.env.VITE_MAX_AUDIO_DURATION, 10) || 300;
 
@@ -628,16 +627,6 @@ const toggleRecording = async () => {
   } else {
     await startRecording();
   }
-};
-
-/**
- * Elige un formato de grabación soportado por el navegador
- * (Chrome/Firefox: webm/ogg con opus; Safari: mp4/aac)
- * @returns {string} Tipo MIME o '' para usar el predeterminado del navegador
- */
-const getSupportedAudioMimeType = () => {
-  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
-  return AUDIO_MIME_CANDIDATES.find(type => MediaRecorder.isTypeSupported(type)) || '';
 };
 
 const startRecording = async () => {
@@ -948,18 +937,20 @@ defineExpose({
     width: 100%;
   }
 
+  // El alto del campo lo calcula v-textarea (auto-grow) con estas variables: el padding se fija
+  // acá y no directo en .v-field__input, para que el cálculo coincida con lo que se ve.
   :deep(.v-field) {
     --v-field-padding-start: 6px;
     --v-field-padding-end: 6px;
-    --v-field-padding-top: 6px;
-    --v-field-padding-bottom: 6px;
+    --v-field-padding-top: 7px;
+    --v-field-padding-bottom: 7px;
+    --v-input-padding-top: 0px;
     --v-input-control-height: 36px;
   }
 
+  // Sin min-height propio: v-textarea crece justamente cambiando el min-height de este elemento;
+  // fijarlo en 36px dejaba el campo trabado en una sola línea con el texto cortado.
   :deep(.v-field__input) {
-    min-height: 36px;
-    padding-top: 7px;
-    padding-bottom: 7px;
     mask-image: none;
     -webkit-mask-image: none;
   }

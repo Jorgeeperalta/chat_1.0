@@ -38,7 +38,7 @@ const mountDialog = () => mount(GroupMembersDialog, {
 });
 
 const rows = () => [...document.querySelectorAll('.group-members__member')];
-const removeButtons = () => rows().filter(row => row.querySelector('button')).map(row => row.textContent);
+const removeButtons = () => rows().filter(row => row.querySelector('[data-test="member-remove"]')).map(row => row.textContent);
 
 describe('GroupMembersDialog', () => {
   beforeEach(() => {

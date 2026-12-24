@@ -23,22 +23,6 @@
     @mouseenter="hover = true"
     @mouseleave="hover = false"
   >
-    <!-- Avatar del remitente (solo para mensajes recibidos) -->
-    <div
-      v-if="!isCurrentUser && !compact"
-      class="message-avatar"
-    >
-      <v-avatar
-        :image="senderAvatar"
-        :size="avatarSize"
-        :color="avatarColor"
-      >
-        <span v-if="!senderAvatar" class="text-white text-subtitle-2 font-weight-bold">
-          {{ senderInitials }}
-        </span>
-      </v-avatar>
-    </div>
-
     <!-- Contenido del mensaje: tocarlo (o clic derecho) abre las acciones -->
     <div
       class="message-content"
@@ -64,6 +48,14 @@
             base-color="error"
             @click="deleteMessage"
           />
+          <!-- Mensajes de otros: denunciar (anónimo para el autor) -->
+          <v-list-item
+            v-if="!isCurrentUser && !isSystemMessage"
+            prepend-icon="mdi-flag-outline"
+            :title="$t('moderation.report')"
+            data-test="message-report"
+            @click="emit('report', message)"
+          />
         </v-list>
       </v-menu>
 
@@ -87,6 +79,7 @@
         <span
           v-if="!isCurrentUser"
           class="message-sender text-caption font-weight-medium"
+          :style="{ color: senderColor }"
         >
           {{ senderName }}
         </span>
@@ -175,11 +168,23 @@
           </div>
         </div>
 
+        <!-- Encuesta del grupo (pregunta y opciones en el idioma de cada uno, resultados en vivo) -->
+        <PollMessage
+          v-if="message.type === 'poll' && message.poll?.id"
+          :conversation-id="message.conversation_id"
+          :poll-id="message.poll.id"
+        />
+
         <!-- Mensaje de texto (también el texto que acompaña a una foto o archivo) -->
         <template v-if="message.type === 'text' || message.type === 'transcription' || (attachments.length && message.content)">
+          <!-- Modo dual: el original pequeño arriba y la traducción grande abajo -->
+          <div v-if="showDual" class="message-original">
+            <span class="message-original__label">{{ $t('chat.original') }}</span>
+            <div class="message-original__text" v-html="formatText(message.content)" />
+          </div>
           <div
             class="message-text"
-              :class="{ 'message-text-original': showOriginal && availableTranslation }"
+            :class="{ 'message-text-original': showOriginal && availableTranslation, 'message-text--dual': showDual }"
             v-html="formattedText"
           />
           
@@ -199,27 +204,38 @@
             <p class="text-body-2">{{ availableTranslation }}</p>
           </div>
           
-          <!-- Botón para mostrar/ocultar traducción -->
+          <!-- Sin traducción: "Ver traducción". Ya traducido: ver/ocultar el original de este mensaje -->
           <v-btn
-            v-if="!showTranslation && canTranslate"
+            v-if="!showTranslation && textButton"
             variant="text"
             size="x-small"
             color="primary"
             class="mt-1"
-            @click.stop="toggleTranslation"
+            @click.stop="textButton.action"
           >
             <v-icon size="small" start icon="mdi-translate" />
-            {{ $t('chat.showTranslation') }}
+            {{ textButton.label }}
           </v-btn>
         </template>
 
         <!-- Mensaje de voz -->
         <template v-if="message.type === 'voice'">
           <div class="voice-message">
+            <!-- En otro idioma: se escucha la traducción hablada, con opción de volver al original -->
+            <div v-if="hasTranslatedVoice" class="voice-source text-caption">
+              <v-icon :icon="playOriginalVoice ? 'mdi-account-voice' : 'mdi-translate'" size="14" />
+              <span class="voice-source__label">
+                {{ playOriginalVoice ? $t('chat.voice.original') : $t('chat.voice.translated', { language: translatedLanguageName }) }}
+              </span>
+              <button type="button" class="voice-source__toggle" @click.stop="playOriginalVoice = !playOriginalVoice">
+                {{ playOriginalVoice ? $t('chat.voice.listenTranslation') : $t('chat.voice.listenOriginal') }}
+              </button>
+            </div>
+
             <VoiceMessagePlayer
-              v-if="message.audio_url"
-              :audio-url="message.audio_url"
-              :duration="Number(message.duration) || 0"
+              v-if="voiceUrl"
+              :audio-url="voiceUrl"
+              :duration="isTranslatedVoice ? 0 : Number(message.duration) || 0"
               :is-current-user="isCurrentUser"
               @play="handlePlay"
               @pause="handlePause"
@@ -228,6 +244,12 @@
             <div v-else class="voice-unavailable text-caption">
               <v-icon icon="mdi-microphone-off" size="small" start />
               {{ $t('chat.voice.loadError') }}
+            </div>
+
+            <!-- Transcripción y traducción en camino -->
+            <div v-if="isProcessingVoice" class="voice-processing text-caption">
+              <v-progress-circular indeterminate size="12" width="2" />
+              {{ message.transcription ? $t('chat.voice.translating') : $t('chat.voice.transcribing') }}
             </div>
             
             <!-- Transcripción (si existe) -->
@@ -241,14 +263,14 @@
               
               <!-- Traducción de la transcripción -->
               <div
-                v-if="showTranslationComputed && availableTranslation && (isCurrentUser || props.showOriginal)"
+                v-if="showTranslationComputed && availableTranslation"
                 class="message-translation mt-1"
               >
                 <p class="text-body-2">{{ availableTranslation }}</p>
               </div>
               
               <v-btn
-                v-if="!showTranslation && canTranslate"
+                v-if="!showTranslation && canTranslate && !availableTranslation"
                 variant="text"
                 size="x-small"
                 color="primary"
@@ -258,7 +280,25 @@
                 <v-icon size="small" start icon="mdi-translate" />
                 {{ $t('chat.showTranslation') }}
               </v-btn>
+
+              <!-- Modo práctica: original, traducción y pronunciación frase por frase -->
+              <v-btn
+                v-if="canPractice"
+                variant="tonal"
+                size="x-small"
+                color="primary"
+                class="mt-1 practice-button"
+                @click.stop="practiceOpen = true"
+              >
+                <v-icon size="small" start icon="mdi-school-outline" />
+                {{ $t('practice.open') }}
+              </v-btn>
             </div>
+            <PracticeModeDialog
+              v-if="practiceOpen"
+              v-model="practiceOpen"
+              :message="message"
+            />
           </div>
         </template>
 
@@ -309,8 +349,11 @@ import { useAuthStore } from '@/stores/authStore';
 import { useUserStore } from '@/stores/userStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useChatStore } from '@/stores/chatStore';
+import { useThemeStore } from '@/stores/themeStore';
 import VoiceMessagePlayer from './VoiceMessagePlayer.vue';
-import { getMessagePreview } from '@/utils/conversationDisplay';
+import PollMessage from './PollMessage.vue';
+import PracticeModeDialog from './PracticeModeDialog.vue';
+import { getMessagePreview, getAvatarColor } from '@/utils/conversationDisplay';
 
 // ============================================
 // PROPS
@@ -340,10 +383,6 @@ const props = defineProps({
   autoTranslate: {
     type: Boolean,
     default: null, // null = usar configuración del usuario
-  },
-  avatarSize: {
-    type: [Number, String],
-    default: 36,
   },
   // Permisos calculados por la vista (dependen del rol en el grupo)
   canEdit: {
@@ -378,6 +417,7 @@ const emit = defineEmits([
   'delete',
   'jump',
   'copy',
+  'report',
   'play',
   'pause',
 ]);
@@ -391,6 +431,7 @@ const authStore = useAuthStore();
 const userStore = useUserStore();
 const translationStore = useTranslationStore();
 const chatStore = useChatStore();
+const themeStore = useThemeStore();
 
 // ============================================
 // INJECT
@@ -406,6 +447,7 @@ const hover = ref(false);
 const menuOpen = ref(false);
 const isPlaying = ref(false);
 const showTranslationLocal = ref(false);
+const showOriginalLocal = ref(false);
 const translatedText = ref('');
 
 // ============================================
@@ -458,6 +500,31 @@ const formatFileSize = (bytes) => {
 };
 
 // Mensajes reales (ya confirmados por el servidor) que no son del sistema
+// ---- Notas de voz: versión traducida y hablada en mi idioma ----
+
+const playOriginalVoice = ref(false);
+// Modo práctica: notas ya guardadas (con id del servidor), transcritas y con su audio
+const practiceOpen = ref(false);
+const canPractice = computed(() =>
+  !isDeleted.value && Number.isInteger(Number(props.message.id)) && Number(props.message.id) > 0
+  && Boolean(props.message.transcription) && Boolean(props.message.audio_url)
+);
+const hasTranslatedVoice = computed(() => !isCurrentUser.value && Boolean(props.message.translated_audio_url));
+const isTranslatedVoice = computed(() => hasTranslatedVoice.value && !playOriginalVoice.value);
+const voiceUrl = computed(() => (isTranslatedVoice.value ? props.message.translated_audio_url : props.message.audio_url));
+const translatedLanguageName = computed(() => {
+  const language = translationStore.getLanguageById(props.message.target_language_id);
+  return language?.native_name || language?.name || '';
+});
+
+// Las notas viejas pueden haber quedado en "pending": solo se muestra para las recientes
+const PROCESSING_WINDOW_MS = 5 * 60 * 1000;
+const isProcessingVoice = computed(() =>
+  props.message.translation_status === 'pending'
+  && props.message.id != null
+  && Date.now() - new Date(props.message.created_at || 0).getTime() < PROCESSING_WINDOW_MS
+);
+
 const hasActions = computed(() =>
   !isSystemMessage.value && !isDeleted.value && props.message.id != null
 );
@@ -486,22 +553,9 @@ const senderName = computed(() => {
   return `${sender.value.first_name || ''} ${sender.value.last_name || ''}`.trim() || sender.value.username || t('chat.user');
 });
 
-const senderInitials = computed(() => {
-  if (!sender.value) return '?';
-  const firstName = sender.value.first_name || '';
-  const lastName = sender.value.last_name || '';
-  return (firstName.charAt(0) + lastName.charAt(0)).toUpperCase();
-});
-
-const senderAvatar = computed(() => {
-  if (!sender.value) return '';
-  return sender.value.avatar_url || '';
-});
-
-const avatarColor = computed(() => {
-  if (isCurrentUser.value) return 'primary';
-  return 'secondary';
-});
+// Sin avatar en la burbuja: el nombre del emisor ya dice quién escribió, y lleva su color
+// (el mismo de su avatar en la lista de chats y en el encabezado)
+const senderColor = computed(() => getAvatarColor(props.message.sender_id));
 
 const STATUS_ICONS = {
   sending: 'mdi-clock-outline',
@@ -520,11 +574,15 @@ const formattedTime = computed(() => {
   return formatDate(props.message.created_at || props.message.timestamp);
 });
 
-const formattedText = computed(() => {
-  // Formatear enlaces
-  let text = !isCurrentUser.value && availableTranslation.value && !props.showOriginal
+const formattedText = computed(() => formatText(
+  !isCurrentUser.value && availableTranslation.value && !props.showOriginal
     ? availableTranslation.value
-    : props.message.content || '';
+    : props.message.content
+));
+
+// Texto para mostrar con v-html: escapado, con enlaces y saltos de línea
+const formatText = (value) => {
+  let text = value || '';
 
   // Escapar HTML: el texto lo escribe otro usuario y se muestra con v-html
   text = text
@@ -544,11 +602,40 @@ const formattedText = computed(() => {
   text = text.replace(/\n/g, '<br>');
   
   return text;
-});
+};
 
 const availableTranslation = computed(() =>
   props.message.translated_content || translatedText.value
 );
+
+const normalize = (text) => String(text || '').trim().toLowerCase();
+
+// Mensaje recibido que se muestra traducido (y la traducción dice algo distinto al original)
+const isShownTranslated = computed(() =>
+  !isCurrentUser.value
+  && !props.showOriginal
+  && Boolean(availableTranslation.value)
+  && normalize(availableTranslation.value) !== normalize(props.message.content)
+);
+
+// Original + traducción a la vez: en todos los mensajes (Preferencias) o solo en este
+const showDual = computed(() =>
+  isShownTranslated.value && (themeStore.dualView || showOriginalLocal.value)
+);
+
+const textButton = computed(() => {
+  if (!canTranslate.value) return null;
+  if (isShownTranslated.value) {
+    if (themeStore.dualView) return null;
+    return {
+      label: showOriginalLocal.value ? t('chat.hideOriginal') : t('chat.viewOriginal'),
+      action: () => { showOriginalLocal.value = !showOriginalLocal.value; },
+    };
+  }
+  // Traducido pero igual al original (mismo idioma): no hay nada más que mostrar
+  if (availableTranslation.value) return null;
+  return { label: t('chat.showTranslation'), action: toggleTranslation };
+});
 
 const bubbleStyle = computed(() => {
   const style = {};
@@ -564,6 +651,8 @@ const bubbleStyle = computed(() => {
 const canTranslate = computed(() => {
   // No se puede traducir mensajes del sistema o mensajes vacíos
   if (isSystemMessage.value) return false;
+  // La encuesta ya llega traducida al idioma de cada uno
+  if (props.message.type === 'poll') return false;
   if (!props.message.content && !props.message.transcription) return false;
   // Los mensajes propios ya están en el idioma del usuario
   if (isCurrentUser.value) return false;
@@ -788,23 +877,14 @@ const formatDate = (dateString) => {
       padding: 4px 12px;
     }
 
-    .message-avatar {
-      display: none;
-    }
   }
 
   &.message-compact {
-    .message-avatar,
     .message-header,
     .message-footer {
       display: none;
     }
   }
-}
-
-// Avatar del remitente
-.message-avatar {
-  flex-shrink: 0;
 }
 
 // Contenido del mensaje
@@ -852,9 +932,39 @@ const formatDate = (dateString) => {
       text-decoration: underline;
     }
 
+    // Traducción en modo dual: un poco más grande, es lo principal
+    &.message-text--dual {
+      font-size: 1.02rem;
+    }
+
     &.message-text-original {
       opacity: 0.8;
       font-style: italic;
+    }
+  }
+
+  // Modo dual: original arriba, pequeño y atenuado, separado de la traducción
+  .message-original {
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed rgba(127, 127, 127, 0.45);
+    font-size: 0.8rem;
+    line-height: 1.35;
+    opacity: 0.75;
+    overflow-wrap: anywhere;
+
+    &__label {
+      display: block;
+      font-size: 0.65rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      opacity: 0.85;
+    }
+
+    & :deep(a) {
+      color: inherit;
+      text-decoration: underline;
     }
   }
 
@@ -874,6 +984,38 @@ const formatDate = (dateString) => {
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+
+  .voice-source {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0.85;
+
+    &__label {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    &__toggle {
+      padding: 0 2px;
+      border: 0;
+      background: none;
+      color: rgb(var(--v-theme-primary));
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+  }
+
+  .voice-processing {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    opacity: 0.75;
   }
 
   .voice-transcription p {

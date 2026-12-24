@@ -18,9 +18,13 @@ const AuthLayout = () => import('@/components/layout/AuthLayout.vue');
 const LoginView = () => import('@/views/auth/LoginView.vue');
 const RegisterView = () => import('@/views/auth/RegisterView.vue');
 const ForgotPasswordView = () => import('@/views/auth/ForgotPasswordView.vue');
+const ResetPasswordView = () => import('@/views/auth/ResetPasswordView.vue');
+const InviteView = () => import('@/views/auth/InviteView.vue');
+const CallView = () => import('@/views/call/CallView.vue');
 
 // Vistas principales
 const HomeView = () => import('@/views/HomeView.vue');
+const LearnView = () => import('@/views/LearnView.vue');
 const ChatView = () => import('@/views/chat/ChatView.vue');
 const ConversationView = () => import('@/views/chat/ConversationView.vue');
 const NewConversationView = () => import('@/views/chat/NewConversationView.vue');
@@ -56,7 +60,27 @@ const routes = [
         component: ForgotPasswordView,
         meta: { requiresGuest: true },
       },
+      {
+        // Enlace del correo: se abre aunque haya una sesión iniciada en este dispositivo
+        path: 'reset-password',
+        name: 'reset-password',
+        component: ResetPasswordView,
+      },
+      {
+        // Enlace del correo de invitación a una organización (con o sin sesión)
+        path: 'invite',
+        name: 'invite',
+        component: InviteView,
+      },
     ],
+  },
+  {
+    // Videollamada a pantalla completa (sin la barra de la app)
+    path: '/call/:conversationId',
+    name: 'call',
+    component: CallView,
+    meta: { requiresAuth: true },
+    props: true,
   },
   {
     path: '/',
@@ -70,9 +94,18 @@ const routes = [
         meta: { requiresAuth: true },
       },
       {
+        // Sala Aprender: grabar o escribir algo y practicarlo traducido
+        path: 'aprender',
+        name: 'learn',
+        component: LearnView,
+        meta: { requiresAuth: true },
+      },
+      {
         path: 'chat',
         name: 'chat',
         component: ChatView,
+        // /chat sola no muestra nada: la lista de chats está en Inicio
+        redirect: { name: 'home' },
         meta: { requiresAuth: true },
         children: [
           {
@@ -195,6 +228,7 @@ const setPageTitle = (route) => {
       'login': t('pages.login'),
       'register': t('pages.register'),
       'home': t('pages.home'),
+      'learn': t('learn.title'),
       'chat': t('pages.chat'),
       'conversation': t('pages.conversation'),
       'new-conversation': t('pages.newConversation'),

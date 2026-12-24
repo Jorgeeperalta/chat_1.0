@@ -7,6 +7,7 @@
 const express = require('express');
 const router = express.Router();
 const { body, validationResult, param, query } = require('express-validator');
+const rateLimit = require('express-rate-limit');
 const authMiddleware = require('../middleware/authMiddleware');
 const { models } = require('../models');
 const logger = require('../utils/logger');
@@ -15,6 +16,22 @@ const messageTranslationService = require('../services/messageTranslationService
 const storageService = require('../services/storageService');
 const pushService = require('../services/pushService');
 const receiptService = require('../services/receiptService');
+const voicePipelineService = require('../services/voicePipelineService');
+const practiceService = require('../services/practiceService');
+const pollService = require('../services/pollService');
+const blockService = require('../services/blockService');
+
+/** Chat privado con alguien bloqueado (en cualquier dirección): 403 y no se envía */
+const rejectIfBlocked = async (req, res) => {
+  try {
+    await blockService.assertCanContact(req.params.conversationId, req.userId);
+    return false;
+  } catch (error) {
+    if (!(error instanceof blockService.ModerationError)) throw error;
+    res.status(error.status).json({ error: error.code, message: blockService.BLOCK_MESSAGES[error.code] });
+    return true;
+  }
+};
 const { getAttachmentType, sanitizeFileName } = require('../utils/attachmentTypes');
 const multer = require('multer');
 
@@ -68,6 +85,11 @@ router.get(
       if (messages.length > 0 && !before_id) {
         await receiptService.markRead(req.app.get('io'), req.userId, conversationId, messages[messages.length - 1].id);
       }
+
+      // Cada uno ve la traducción a SU idioma (en un grupo puede haber varios idiomas);
+      // en las notas de voz, también el audio traducido
+      await messageTranslationService.localizeMessagesForReader(messages, req.userId);
+      await voicePipelineService.attachVoiceTranslations(messages, req.userId);
 
       res.json({
         success: true,
@@ -182,6 +204,7 @@ router.post(
 
       const { conversationId } = req.params;
       const { content, language_code, original_language_id, reply_to_message_id } = req.body;
+      if (await rejectIfBlocked(req, res)) return;
 
       let replyToMessageId;
       try {
@@ -288,6 +311,7 @@ router.post(
 
       const { conversationId } = req.params;
       const { duration, language_code } = req.body;
+      if (await rejectIfBlocked(req, res)) return;
       const { mimetype } = req.file;
 
       // Validar MIME type
@@ -305,8 +329,7 @@ router.post(
         mimetype
       );
 
-      // Todavía no hay servicio de transcripción: el audio se guarda sin texto (igual que por Socket.io)
-      const transcription = null;
+      // La transcripción, traducción y voz traducida llegan después (voicePipelineService)
       const transcriptionLanguageCode = language_code || 'es';
       const transcriptionLanguage = await models.Language.findByCode(transcriptionLanguageCode);
 
@@ -316,10 +339,10 @@ router.post(
         senderId: req.userId,
         audioUrl: audioFile.url,
         audioDuration: duration || 0,
-        audioTranscription: transcription,
+        audioTranscription: null,
         audioTranscriptionLanguageId: transcriptionLanguage?.id,
         originalLanguageId: transcriptionLanguage?.id,
-        translationStatus: 'pending',
+        ...(voicePipelineService.isEnabled() && { translationStatus: 'pending' }),
       });
 
       // Obtener los participantes
@@ -334,19 +357,6 @@ router.post(
         ],
       });
 
-      // Procesar traducciones asíncronamente (solo si hay transcripción que traducir)
-      if (transcription) {
-        setImmediate(() => {
-          messageTranslationService.translateForParticipants({
-            message,
-            content: transcription,
-            sourceLanguage: transcriptionLanguage,
-            participants,
-            senderId: req.userId,
-            io: req.app.get('io'),
-          }).catch(error => logger.warn(`⚠️ Error al traducir el audio ${message.id}: ${error.message}`));
-        });
-      }
 
       // Obtener el mensaje con detalles
       const fullMessage = await models.Message.findByIdWithDetails(message.id);
@@ -363,6 +373,13 @@ router.post(
 
       receiptService.onNewMessageInBackground({ io: req.app.get('io'), message });
       pushService.notifyNewMessageInBackground({ io: req.app.get('io'), message });
+      voicePipelineService.processInBackground({
+        message,
+        audioBuffer: req.file.buffer,
+        mimeType: mimetype,
+        fileName: audioFile.fileName,
+        io: req.app.get('io'),
+      });
 
       res.status(201).json({
         success: true,
@@ -410,6 +427,7 @@ router.post(
 
       const { conversationId } = req.params;
       const caption = (req.body.content || '').trim() || null;
+      if (await rejectIfBlocked(req, res)) return;
 
       let replyToMessageId;
       try {
@@ -513,7 +531,9 @@ router.post(
 
       const message = await models.Message.findByIdWithDetails(message_id);
 
-      if (!message) {
+      // La membresía se verificó sobre la conversación de la URL: el mensaje tiene que ser de esa
+      // misma conversación, si no cualquiera podría leer mensajes ajenos cambiando message_id.
+      if (!message || message.is_deleted || Number(message.conversation_id) !== Number(conversationId)) {
         return res.status(404).json({
           error: 'Not Found',
           message: 'Mensaje no encontrado',
@@ -723,6 +743,18 @@ router.delete(
         });
       }
 
+      // Una encuesta solo se borra si nadie votó (y se borra junto con su mensaje)
+      if (message.message_type === 'poll') {
+        try {
+          await pollService.removeForMessage(message.id);
+        } catch (error) {
+          if (error instanceof pollService.PollError) {
+            return res.status(error.status).json({ error: error.code, message: 'La encuesta ya tiene votos: no se puede eliminar' });
+          }
+          throw error;
+        }
+      }
+
       // Eliminar mensaje (soft delete)
       await models.Message.softDelete(messageId);
 
@@ -733,6 +765,17 @@ router.delete(
           logger.warn(`⚠️ No se pudo borrar el archivo ${attachment.file_url}: ${error.message}`)
         );
         await attachment.destroy();
+      }
+
+      // Y las versiones traducidas de una nota de voz (texto y audio)
+      const voiceTranslations = await models.MessageVoiceTranslation.findAll({ where: { message_id: messageId } });
+      for (const translation of voiceTranslations) {
+        if (translation.audio_url) {
+          await storageService.deleteFile(translation.audio_url).catch(error =>
+            logger.warn(`⚠️ No se pudo borrar el archivo ${translation.audio_url}: ${error.message}`)
+          );
+        }
+        await translation.destroy();
       }
 
       req.app.get('io')?.to(String(message.conversation_id)).emit('message_deleted', {
@@ -889,6 +932,59 @@ router.post(
       });
     } catch (error) {
       logger.error(`❌ Error al marcar todos como leídos en conversación ${req.params.conversationId}: ${error.message}`);
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/messages/:messageId/practice
+ * @description Modo práctica de una nota de voz: frase por frase, el original con sus tiempos,
+ * la traducción al idioma elegido y una guía de pronunciación del original
+ * @body {string} language - Código del idioma elegido (es, en, pt...)
+ * @access Privado (integrante de la conversación)
+ */
+// Practicar una nota usa transcripción y traducción de Mistral: mismo tope que Aprender
+const practiceLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 60,
+  keyGenerator: (req) => `practice:${req.userId}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too_many', message: 'too_many' },
+});
+
+router.post(
+  '/:messageId/practice',
+  authMiddleware.verifyToken,
+  practiceLimiter,
+  [
+    param('messageId').isInt().withMessage('El ID del mensaje debe ser un número'),
+    body('language').isString().isLength({ min: 2, max: 10 }).withMessage('Falta el idioma'),
+  ],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ error: 'Validation Error', details: errors.array() });
+      }
+
+      const practice = await practiceService.getPractice({
+        messageId: Number(req.params.messageId),
+        userId: req.userId,
+        languageCode: req.body.language,
+      });
+      res.json({ success: true, practice });
+    } catch (error) {
+      if (error instanceof practiceService.PracticeError) {
+        return res.status(error.status).json({ error: error.code, message: error.code });
+      }
+      // Mistral caído o sin clave: no es un error del servidor de la app
+      if (error.response || error.isAxiosError) {
+        logger.warn(`⚠️ Modo práctica no disponible (mensaje ${req.params.messageId}): ${error.message}`);
+        return res.status(502).json({ error: 'practice_unavailable', message: 'practice_unavailable' });
+      }
+      logger.error(`❌ Error en el modo práctica del mensaje ${req.params.messageId}: ${error.message}`);
       next(error);
     }
   }

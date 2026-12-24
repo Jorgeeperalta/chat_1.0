@@ -71,28 +71,9 @@
         </v-list>
       </v-menu>
 
-      <!-- Botón de notificaciones (en el celular no entra en la barra) -->
-      <v-btn
-        v-if="!isMobile"
-        variant="text"
-        icon
-        color="white"
-        class="ml-2"
-      >
-        <v-icon icon="mdi-bell" />
-        <v-badge
-          v-if="unreadNotifications > 0"
-          :content="unreadNotifications"
-          color="error"
-          floating
-          offset-y="-2"
-          offset-x="4"
-        />
-      </v-btn>
-
       <!-- Menú de usuario -->
       <v-menu
-        :close-on-content-click="false"
+        :close-on-content-click="true"
         location="bottom end"
         transition="scale-transition"
       >
@@ -111,10 +92,11 @@
             />
             <v-avatar
               v-else
-              color="white"
+              :color="getAvatarColor(currentUser?.id)"
               size="32"
+              class="user-avatar"
             >
-              <span class="text-primary text-h6 font-weight-bold">
+              <span class="text-white text-subtitle-1 font-weight-bold">
                 {{ currentUserInitials }}
               </span>
             </v-avatar>
@@ -128,11 +110,24 @@
         </template>
         <v-card min-width="250">
           <v-list density="compact" nav>
+            <v-list-item :to="{ name: 'preferences-settings', hash: '#profile-photo' }">
+              <template v-slot:prepend>
+                <v-icon icon="mdi-account-circle" />
+              </template>
+              <v-list-item-title>{{ $t('profile.photo') }}</v-list-item-title>
+            </v-list-item>
             <v-list-item :to="{ name: 'preferences-settings' }">
               <template v-slot:prepend>
                 <v-icon icon="mdi-cog-outline" />
               </template>
               <v-list-item-title>{{ $t('settings.preferences') }}</v-list-item-title>
+            </v-list-item>
+            <!-- Solo super admin y responsables de organización: el panel es otra app (/admin) -->
+            <v-list-item v-if="canOpenAdminPanel" href="/admin">
+              <template v-slot:prepend>
+                <v-icon icon="mdi-view-dashboard-outline" />
+              </template>
+              <v-list-item-title>{{ $t('admin.panel') }}</v-list-item-title>
             </v-list-item>
             <v-divider class="my-2" />
             <v-list-item @click="logout">
@@ -165,7 +160,7 @@
           />
           <v-list-item-avatar
             v-else
-            color="primary"
+            :color="getAvatarColor(currentUser?.id)"
             rounded="0"
           >
             <span class="text-white text-h6 font-weight-bold">
@@ -192,11 +187,11 @@
         </v-list-item>
 
         <v-list-item
-          :to="{ name: 'chat' }"
-          :active="['chat', 'conversation', 'new-conversation'].includes(currentRoute.name)"
-          prepend-icon="mdi-message-text"
+          :to="{ name: 'learn' }"
+          :active="currentRoute.name === 'learn'"
+          prepend-icon="mdi-school-outline"
         >
-          <v-list-item-title>{{ $t('chat.chat') }}</v-list-item-title>
+          <v-list-item-title>{{ $t('learn.menu') }}</v-list-item-title>
         </v-list-item>
 
         <v-list-item
@@ -231,7 +226,7 @@
               :color="getOtherUser(conversation, currentUser?.id)?.status === 'online' ? 'success' : 'grey-lighten-1'"
               class="mr-3"
             >
-              <v-avatar size="36" :color="getConversationAvatar(conversation) ? undefined : 'primary'">
+              <v-avatar size="36" :color="getConversationAvatar(conversation) ? undefined : getConversationColor(conversation, currentUser?.id)">
                 <v-img v-if="getConversationAvatar(conversation)" :src="getConversationAvatar(conversation)" cover />
                 <span v-else class="text-white text-caption font-weight-bold">
                   {{ getInitials(getConversationTitle(conversation, currentUser?.id)) }}
@@ -292,6 +287,12 @@
       :to="{ name: 'new-conversation' }"
       fab
     />
+
+    <!-- Asistente de IA (tutor de idiomas y ayuda de la app): solo en Inicio y Aprender -->
+    <AiAssistant
+      v-if="['home', 'learn'].includes(currentRoute.name)"
+      :stacked="!isMobile"
+    />
 </template>
 
 <script setup>
@@ -301,10 +302,18 @@ import { useI18n } from 'vue-i18n';
 import { useThemeStore } from '@/stores/themeStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useConversationStore } from '@/stores/conversationStore';
-import { getOtherUser, getConversationTitle, getInitials, getMessagePreview } from '@/utils/conversationDisplay';
+import {
+  getOtherUser,
+  getConversationTitle,
+  getInitials,
+  getMessagePreview,
+  getAvatarColor,
+  getConversationColor,
+} from '@/utils/conversationDisplay';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useUserStore } from '@/stores/userStore';
 import api from '@/services/api';
+import AiAssistant from '@/components/ai/AiAssistant.vue';
 
 // ============================================
 // STORES
@@ -371,19 +380,11 @@ const recentConversations = computed(() => {
   return conversationStore.sortedConversations.slice(0, 5);
 });
 
-const unreadNotifications = computed(() => {
-  return 0; // TODO: Implementar notificaciones
-});
-
-// Idiomas disponibles
-const availableLanguages = computed(() => [
-  { value: 'es', text: 'Español', icon: 'mdi-flag-outline-es' },
-  { value: 'en', text: 'English', icon: 'mdi-flag-outline-us' },
-  { value: 'fr', text: 'Français', icon: 'mdi-flag-outline-fr' },
-  { value: 'de', text: 'Deutsch', icon: 'mdi-flag-outline-de' },
-  { value: 'it', text: 'Italiano', icon: 'mdi-flag-outline-it' },
-  { value: 'pt', text: 'Português', icon: 'mdi-flag-outline-pt' },
-]);
+// Idiomas disponibles: los mismos que ofrece el registro (tabla languages, vía /api/languages),
+// cada uno con su nombre en su propio idioma
+const availableLanguages = computed(() => translationStore.languages
+  .filter(language => language.is_active !== false)
+  .map(language => ({ value: language.code, text: language.native_name || language.name })));
 
 // Idioma al que se le traducen los mensajes: el elegido o, si no eligió, su idioma nativo
 // (igual que el servidor). No es el idioma de las etiquetas, que sigue al navegador.
@@ -397,7 +398,7 @@ const currentLanguage = computed(() => {
 
 const currentLanguageName = computed(() => {
   const lang = availableLanguages.value.find(l => l.value === currentLanguage.value);
-  return lang ? lang.text : 'Español';
+  return lang ? lang.text : (currentLanguage.value || '').toUpperCase();
 });
 
 // ============================================
@@ -413,6 +414,8 @@ const changeLanguage = async (lang) => {
     if (!language) throw new Error(`Idioma no disponible: ${lang}`);
 
     const response = await api.patch('/api/auth/me', {
+      // Un solo idioma por usuario: el servidor guarda el mismo en las dos columnas
+      native_language_id: language.id,
       preferred_language_id: language.id,
     });
     authStore.user = response.data.user;
@@ -425,6 +428,8 @@ const changeLanguage = async (lang) => {
     snackbar?.error(t('settings.translationLanguageError'));
   }
 };
+
+const canOpenAdminPanel = computed(() => ['superadmin', 'org_admin'].includes(authStore.user?.role));
 
 const logout = async () => {
   try {

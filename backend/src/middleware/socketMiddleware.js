@@ -12,7 +12,10 @@ const messageTranslationService = require('../services/messageTranslationService
 const storageService = require('../services/storageService');
 const pushService = require('../services/pushService');
 const receiptService = require('../services/receiptService');
+const voicePipelineService = require('../services/voicePipelineService');
 const { userRoom } = require('../utils/socketRooms');
+const blockService = require('../services/blockService');
+const { issuedBeforePasswordChange, suspendedUntil } = require('./authMiddleware');
 
 // Extensión del archivo según el tipo MIME del audio grabado
 const AUDIO_EXTENSIONS = {
@@ -41,7 +44,8 @@ const AUDIO_EXTENSIONS = {
 const authenticateSocket = async (socket, next) => {
   try {
     // Obtener token del query string o headers
-    let token = socket.handshake.query.token || socket.handshake.headers.authorization;
+    // auth (cuerpo del handshake) es lo que manda la app; query queda solo para clientes viejos en caché
+    let token = socket.handshake.auth?.token || socket.handshake.query.token || socket.handshake.headers.authorization;
     
     if (!token) {
       return next(new Error('Token de autenticación no proporcionado'));
@@ -70,6 +74,10 @@ const authenticateSocket = async (socket, next) => {
 
     if (!user || !user.is_active) {
       return next(new Error('Usuario no válido'));
+    }
+    if (suspendedUntil(user)) return next(new Error('Cuenta suspendida'));
+    if (issuedBeforePasswordChange(user, decoded)) {
+      return next(new Error('La sesión se cerró porque cambió la contraseña'));
     }
 
     // Guardar información en el socket
@@ -216,6 +224,9 @@ const handleTextMessage = async (socket, data, io, acknowledge) => {
       throw new Error('No eres miembro de esta conversación');
     }
 
+    // Chat privado con alguien bloqueado (en cualquier dirección): no se envía
+    await blockService.assertCanContact(conversationId, socket.userId);
+
     const replyTo = await models.Message.resolveReplyTo(replyToMessageId, conversationId);
 
     // Obtener el idioma nativo del usuario
@@ -284,8 +295,8 @@ const handleTextMessage = async (socket, data, io, acknowledge) => {
 
   } catch (error) {
     logger.error(`❌ Error al procesar mensaje de texto: ${error.message}`);
-    socket.emit('message_error', { error: error.message });
-    acknowledge?.({ error: error.message });
+    socket.emit('message_error', { error: error.message, code: error.code });
+    acknowledge?.({ error: error.message, code: error.code });
   }
 };
 
@@ -313,6 +324,9 @@ const handleAudioMessage = async (socket, data, io, acknowledge) => {
       throw new Error('No eres miembro de esta conversación');
     }
 
+    // Chat privado con alguien bloqueado (en cualquier dirección): no se envía
+    await blockService.assertCanContact(conversationId, socket.userId);
+
     const replyTo = await models.Message.resolveReplyTo(replyToMessageId, conversationId);
 
     // Decodificar el audio base64
@@ -332,8 +346,7 @@ const handleAudioMessage = async (socket, data, io, acknowledge) => {
       mimeType
     );
 
-    // Todavía no hay servicio de transcripción: el audio se guarda sin texto
-    // (y por lo tanto no hay nada que traducir).
+    // La transcripción, traducción y voz traducida llegan después (voicePipelineService)
     const transcriptionLanguage = await models.Language.findByCode(languageCode || 'es');
     const durationSeconds = Math.max(0, Math.round(Number(duration) || 0));
 
@@ -347,6 +360,7 @@ const handleAudioMessage = async (socket, data, io, acknowledge) => {
       audioTranscriptionLanguageId: transcriptionLanguage?.id,
       originalLanguageId: transcriptionLanguage?.id,
       replyToMessageId: replyTo,
+      ...(voicePipelineService.isEnabled() && { translationStatus: 'pending' }),
     });
 
     // Obtener los participantes
@@ -397,12 +411,19 @@ const handleAudioMessage = async (socket, data, io, acknowledge) => {
     acknowledge?.({ success: true, messageId: message.id, clientMessageId, audioUrl: audioFile.url });
     receiptService.onNewMessageInBackground({ io, message });
     pushService.notifyNewMessageInBackground({ io, message });
+    voicePipelineService.processInBackground({
+      message,
+      audioBuffer,
+      mimeType,
+      fileName: `audio.${extension}`,
+      io,
+    });
 
     logger.info(`🎤 Mensaje de audio enviado por ${socket.userId} en ${conversationId}`);
   } catch (error) {
     logger.error(`❌ Error al procesar mensaje de audio: ${error.message}`);
-    socket.emit('message_error', { error: error.message });
-    acknowledge?.({ error: error.message });
+    socket.emit('message_error', { error: error.message, code: error.code });
+    acknowledge?.({ error: error.message, code: error.code });
   }
 };
 
@@ -473,6 +494,9 @@ const handleMessageDelivered = async (socket, data, io) => {
 
     const message = await models.Message.findByPk(messageId, { attributes: ['id', 'conversation_id'] });
     if (!message) throw new Error('Mensaje no encontrado');
+    if (!(await models.UserConversation.isMember(socket.userId, message.conversation_id))) {
+      throw new Error('No sos integrante de la conversación');
+    }
 
     await models.Message.markAsDelivered(messageId);
     await receiptService.markDelivered(io, socket.userId, message.conversation_id, message.id);

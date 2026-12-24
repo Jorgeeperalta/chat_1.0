@@ -6,6 +6,7 @@
 
 const { DataTypes } = require('sequelize');
 const bcrypt = require('bcryptjs');
+const config = require('../config');
 
 /**
  * @typedef {Object} UserAttributes
@@ -127,6 +128,60 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: true,
         field: 'is_active',
       },
+      // Moderación: hasta cuándo está suspendida la cuenta (null = no lo está)
+      suspended_until: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        defaultValue: null,
+        field: 'suspended_until',
+      },
+      // Voz con la que se leen sus notas de voz traducidas a otro idioma (null = la que haya)
+      voice_gender: {
+        type: DataTypes.ENUM('female', 'male'),
+        allowNull: true,
+        defaultValue: null,
+        field: 'voice_gender',
+      },
+      // Panel de control: superadmin (todo) u org_admin (solo su organización)
+      role: {
+        type: DataTypes.ENUM('user', 'org_admin', 'superadmin'),
+        allowNull: false,
+        defaultValue: 'user',
+      },
+      // Plan individual (NULL = el plan por defecto). Si pertenece a una organización, rige el de ella.
+      plan_id: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        defaultValue: null,
+        field: 'plan_id',
+      },
+      organization_id: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        defaultValue: null,
+        field: 'organization_id',
+      },
+      // Idioma de los subtítulos en las videollamadas (null = el de la cuenta, si está disponible)
+      subtitle_language: {
+        type: DataTypes.ENUM(...config.livekit.subtitleLanguages),
+        allowNull: true,
+        defaultValue: null,
+        field: 'subtitle_language',
+      },
+      // Último cambio de contraseña: las sesiones iniciadas antes dejan de valer
+      password_changed_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        defaultValue: null,
+        field: 'password_changed_at',
+      },
+      // Las cuentas 'business' pueden pasar documentos por OCR. Se asigna en la base, no desde la app.
+      account_type: {
+        type: DataTypes.ENUM('personal', 'business'),
+        allowNull: false,
+        defaultValue: 'personal',
+        field: 'account_type',
+      },
       created_at: {
         type: DataTypes.DATE,
         allowNull: false,
@@ -173,6 +228,24 @@ module.exports = (sequelize, DataTypes) => {
       ],
 
       hooks: {
+        /**
+         * Un solo idioma por usuario: native_language_id y preferred_language_id siempre iguales.
+         * Si difieren, los mensajes se escriben "en" un idioma y se traducen "a" otro, y la
+         * traducción falla o sale cruzada. Cualquier cambio de uno se copia al otro.
+         * @param {User} user - Instancia del usuario
+         */
+        beforeSave: (user) => {
+          if (user.isNewRecord) {
+            const languageId = user.preferred_language_id || user.native_language_id;
+            user.native_language_id = languageId;
+            user.preferred_language_id = languageId;
+          } else if (user.changed('preferred_language_id') && user.preferred_language_id) {
+            user.native_language_id = user.preferred_language_id;
+          } else if (user.changed('native_language_id') && user.native_language_id) {
+            user.preferred_language_id = user.native_language_id;
+          }
+        },
+
         /**
          * Hash de la contraseña antes de crear/actualizar
          * @param {User} user - Instancia del usuario

@@ -55,7 +55,8 @@ class StorageService {
       ? originalExt.toLowerCase()
       : `.${getAttachmentType(mimeType)?.ext || 'bin'}`;
     const timestamp = Date.now();
-    const random = crypto.randomBytes(4).toString('hex');
+    // 128 bits: el archivo se sirve sin sesión, así que el nombre no tiene que poder adivinarse
+    const random = crypto.randomBytes(16).toString('hex');
     
     // Limpiar el nombre del archivo
     const cleanBaseName = baseName
@@ -153,11 +154,34 @@ class StorageService {
    * @param {string} url - URL del archivo
    * @returns {Promise<boolean>}
    */
+  /**
+   * Lee un archivo guardado en uploads/ a partir de su URL ("/uploads/audio/x.webm").
+   * No sale de la carpeta uploads/.
+   * @param {string} url
+   * @returns {Promise<Buffer|null>} null si no existe o la URL no es de uploads/
+   */
+  async readLocalFile(url) {
+    const uploadsDir = path.resolve(this.localConfig.uploadsDir);
+    const filePath = path.resolve(uploadsDir, String(url).replace(/^\/uploads\//, ''));
+    if (!String(url).startsWith('/uploads/') || !filePath.startsWith(uploadsDir + path.sep)) return null;
+    try {
+      return await fs.readFile(filePath);
+    } catch {
+      return null;
+    }
+  }
+
   async deleteFileLocal(url) {
     try {
-      // Convertir URL a path local
-      const filePath = path.join(this.localConfig.uploadsDir, url.replace('/uploads/', ''));
-      
+      // Convertir URL a path local. Solo se borra dentro de uploads/: una URL como
+      // "/uploads/../src/index.js" no puede salir de la carpeta.
+      const uploadsDir = path.resolve(this.localConfig.uploadsDir);
+      const filePath = path.resolve(uploadsDir, String(url).replace(/^\/uploads\//, ''));
+      if (!String(url).startsWith('/uploads/') || !filePath.startsWith(uploadsDir + path.sep)) {
+        logger.warn(`⚠️ Se rechazó borrar un archivo fuera de uploads: ${url}`);
+        return false;
+      }
+
       await fs.access(filePath);
       await fs.unlink(filePath);
       

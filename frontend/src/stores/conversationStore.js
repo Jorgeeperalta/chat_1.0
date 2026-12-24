@@ -5,8 +5,9 @@
  */
 
 import { defineStore } from 'pinia';
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import api from '@/services/api';
+import { closeConversationNotifications, setUnreadBadge } from '@/services/pushNotifications';
 import { useAuthStore } from './authStore';
 import { useUserStore } from './userStore';
 
@@ -111,6 +112,9 @@ export const useConversationStore = defineStore('conversation', () => {
   const unreadCount = computed(() => {
     return conversations.value.reduce((sum, c) => sum + (c.unread_count || 0), 0);
   });
+
+  // Número del ícono de la app = total sin leer (se borra al llegar a 0)
+  watch(unreadCount, (count) => setUnreadBadge(count), { immediate: true });
   
   const archivedConversations = computed(() => {
     return conversations.value.filter(c => c.is_archived);
@@ -418,11 +422,34 @@ export const useConversationStore = defineStore('conversation', () => {
   };
 
   /**
+   * Un contacto cambió (o quitó) su foto de perfil
+   * @param {{userId: number, avatar_url: string|null}} data
+   */
+  const handleUserProfileUpdated = (data) => {
+    conversations.value.forEach(conversation => {
+      const user = conversation.users?.find(u => Number(u.id) === Number(data.userId));
+      if (user) user.avatar_url = data.avatar_url;
+    });
+    // Los mensajes buscan primero al remitente en el userStore
+    userStore.updateUser(Number(data.userId), { avatar_url: data.avatar_url });
+  };
+
+  /**
    * Marca una conversación como leída
    * @param {number} conversationId - ID de la conversación
    */
   const markAsRead = (conversationId) => {
     updateConversation(conversationId, { unread_count: 0 });
+    // Si queda la notificación del sistema, queda el badge del ícono
+    closeConversationNotifications(conversationId);
+  };
+
+  /**
+   * Evento 'conversation_read': el usuario leyó un chat en este u otro dispositivo
+   * @param {{conversationId: number, unreadTotal: number}} data
+   */
+  const handleConversationRead = ({ conversationId }) => {
+    markAsRead(conversationId);
   };
 
   /**
@@ -620,7 +647,9 @@ export const useConversationStore = defineStore('conversation', () => {
     handleUserJoined,
     handleUserLeft,
     handleUserStatusChanged,
+    handleUserProfileUpdated,
     markAsRead,
+    handleConversationRead,
     toggleArchive,
     togglePin,
     toggleMute,

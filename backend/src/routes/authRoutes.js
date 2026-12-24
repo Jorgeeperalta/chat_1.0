@@ -10,9 +10,13 @@ const { body, validationResult } = require('express-validator');
 const bcrypt = require('bcryptjs');
 const config = require('../config');
 const logger = require('../utils/logger');
+const { pickFields } = require('../utils/pickFields');
 const { models } = require('../models');
 const { generateToken, generateRefreshToken } = require('../middleware/authMiddleware');
 const authMiddleware = require('../middleware/authMiddleware');
+const rateLimit = require('express-rate-limit');
+const passwordResetService = require('../services/passwordResetService');
+const organizationService = require('../services/organizationService');
 
 /**
  * @route POST /api/auth/register
@@ -108,8 +112,9 @@ router.post(
         password_hash: password,
         first_name: first_name || null,
         last_name: last_name || null,
-        native_language_id,
-        preferred_language_id: preferred_language_id || null,
+        // Un solo idioma: el que elige al registrarse es en el que escribe y al que se le traduce
+        native_language_id: preferred_language_id || native_language_id,
+        preferred_language_id: preferred_language_id || native_language_id,
       });
 
       // Crear preferencias por defecto
@@ -120,6 +125,12 @@ router.post(
       const refreshToken = generateRefreshToken({ userId: user.id });
 
       logger.info(`👤 Nuevo usuario registrado: ${username} (ID: ${user.id})`);
+
+      // Vino por una invitación: si el correo coincide, entra directo a la organización
+      if (req.body.invitation_token) {
+        const result = await organizationService.acceptInvitation(req.body.invitation_token, user);
+        if (!result.ok) logger.warn(`⚠️ Registro ${user.id}: no se aplicó la invitación (${result.error})`);
+      }
 
       res.status(201).json({
         success: true,
@@ -132,6 +143,12 @@ router.post(
           avatar_url: user.avatar_url,
           native_language_id: user.native_language_id,
           preferred_language_id: user.preferred_language_id,
+          voice_gender: user.voice_gender,
+          account_type: user.account_type,
+          subtitle_language: user.subtitle_language,
+          role: user.role,
+          organization_id: user.organization_id,
+          plan_id: user.plan_id,
           status: user.status,
           created_at: user.created_at,
         },
@@ -216,6 +233,10 @@ router.post(
         });
       }
 
+      // Suspendida por moderación: no entra hasta la fecha indicada
+      const until = authMiddleware.suspendedUntil(user);
+      if (until) return authMiddleware.suspendedResponse(res, until);
+
       // Actualizar estado a online
       await user.update({ status: 'online', last_seen_at: new Date() });
 
@@ -236,6 +257,12 @@ router.post(
           avatar_url: user.avatar_url,
           native_language_id: user.native_language_id,
           preferred_language_id: user.preferred_language_id,
+          voice_gender: user.voice_gender,
+          account_type: user.account_type,
+          subtitle_language: user.subtitle_language,
+          role: user.role,
+          organization_id: user.organization_id,
+          plan_id: user.plan_id,
           status: 'online',
         },
         tokens: {
@@ -328,31 +355,105 @@ router.post('/verify-email', async (req, res) => {
   });
 });
 
+// Recuperar contraseña: límite de intentos por IP (además del límite general de la API).
+// Holgado: en una escuela todos salen a internet con la misma IP. Por cuenta, además,
+// no se manda más de un correo por minuto (passwordResetService).
+const passwordResetLimit = (max) => rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too Many Requests', message: 'Demasiados intentos. Espera unos minutos y vuelve a probar.' },
+});
+const forgotPasswordLimiter = passwordResetLimit(20);
+const resetPasswordLimiter = passwordResetLimit(50);
+
 /**
  * @route POST /api/auth/forgot-password
- * @description Solicita restablecer contraseña (placeholder para implementación futura)
+ * @description Envía por correo un enlace para restablecer la contraseña.
+ * Responde siempre lo mismo, exista o no la cuenta (no revela qué correos están registrados).
  * @access Público
  */
-router.post('/forgot-password', async (req, res) => {
-  // Implementación para recuperación de contraseña
-  res.json({
-    success: true,
-    message: 'Recuperación de contraseña no implementada aún',
-  });
-});
+router.post(
+  '/forgot-password',
+  forgotPasswordLimiter,
+  [
+    body('email').trim().notEmpty().isEmail().withMessage('El correo electrónico no es válido'),
+  ],
+  (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ error: 'Validation Error', details: errors.array() });
+    }
+
+    // En segundo plano: si se esperara el envío, el tiempo de respuesta delataría si la cuenta existe
+    setImmediate(() => {
+      passwordResetService.requestReset(req.body.email, req.ip).catch(error =>
+        logger.error(`❌ Error al enviar el enlace para restablecer la contraseña: ${error.message}`));
+    });
+
+    res.json({
+      success: true,
+      message: 'Si el correo está registrado, recibirás un enlace para restablecer tu contraseña',
+    });
+  }
+);
+
+/**
+ * @route POST /api/auth/reset-password/verify
+ * @description ¿El enlace sigue sirviendo? (para mostrar el formulario o avisar que venció)
+ * @access Público
+ */
+router.post(
+  '/reset-password/verify',
+  resetPasswordLimiter,
+  async (req, res, next) => {
+    try {
+      const record = await passwordResetService.findValidToken(req.body?.token);
+      res.json({ success: true, valid: Boolean(record) });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 /**
  * @route POST /api/auth/reset-password
- * @description Restablece la contraseña (placeholder para implementación futura)
+ * @description Guarda la nueva contraseña con el token del enlace. El enlace deja de servir y se
+ * cierran las sesiones abiertas de la cuenta.
  * @access Público
  */
-router.post('/reset-password', async (req, res) => {
-  // Implementación para reset de contraseña
-  res.json({
-    success: true,
-    message: 'Reset de contraseña no implementado aún',
-  });
-});
+router.post(
+  '/reset-password',
+  resetPasswordLimiter,
+  [
+    body('token').isString().notEmpty(),
+    body('password')
+      .isString()
+      .isLength({ min: 8, max: 128 }).withMessage('La contraseña debe tener al menos 8 caracteres'),
+  ],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ error: 'Validation Error', details: errors.array() });
+      }
+
+      const changed = await passwordResetService.resetPassword(req.body.token, req.body.password);
+      if (!changed) {
+        return res.status(400).json({
+          error: 'InvalidToken',
+          message: 'El enlace no es válido o ya venció. Pide uno nuevo.',
+        });
+      }
+
+      res.json({ success: true, message: 'Contraseña actualizada' });
+    } catch (error) {
+      logger.error(`❌ Error al restablecer la contraseña: ${error.message}`);
+      next(error);
+    }
+  }
+);
 
 /**
  * @route GET /api/auth/me
@@ -405,6 +506,8 @@ router.patch(
     body('bio').optional().isLength({ max: 500 }),
     body('preferred_language_id').optional().isInt(),
     body('native_language_id').optional().isInt(),
+    // null = la voz que haya en cada idioma
+    body('voice_gender').optional({ values: 'null' }).isIn(['female', 'male']),
   ],
   async (req, res, next) => {
     try {
@@ -416,28 +519,22 @@ router.patch(
         });
       }
 
-      const updates = { ...req.body };
+      // Solo estos campos: antes se guardaba todo lo que llegaba (email, is_active, ...)
+      const updates = pickFields(req.body, ['first_name', 'last_name', 'bio', 'voice_gender']);
 
-      // Si se actualiza el idioma nativo, verificar que existe
-      if (updates.native_language_id) {
-        const language = await models.Language.findByPk(updates.native_language_id);
+      // Un solo idioma por usuario: llegue el preferido o el nativo, se guarda en las dos
+      // columnas. Si quedaban distintas, la traducción salía cruzada o fallaba.
+      const languageId = req.body.preferred_language_id || req.body.native_language_id;
+      if (languageId) {
+        const language = await models.Language.findByPk(languageId);
         if (!language) {
           return res.status(400).json({
             error: 'Bad Request',
-            message: 'Idioma nativo no válido',
+            message: 'Idioma no válido',
           });
         }
-      }
-
-      // Si se actualiza el idioma preferido, verificar que existe
-      if (updates.preferred_language_id) {
-        const language = await models.Language.findByPk(updates.preferred_language_id);
-        if (!language) {
-          return res.status(400).json({
-            error: 'Bad Request',
-            message: 'Idioma preferido no válido',
-          });
-        }
+        updates.native_language_id = language.id;
+        updates.preferred_language_id = language.id;
       }
 
       // Actualizar usuario
@@ -507,12 +604,20 @@ router.patch(
         });
       }
 
-      // Actualizar contraseña
-      await user.update({ password_hash: new_password });
+      // Actualizar contraseña y cerrar las demás sesiones: los tokens emitidos antes de este
+      // momento dejan de valer (issuedBeforePasswordChange), igual que al recuperarla por correo
+      await user.update({ password_hash: new_password, password_changed_at: new Date() });
 
+      // Este dispositivo sigue conectado con tokens nuevos
       res.json({
         success: true,
         message: 'Contraseña cambiada correctamente',
+        tokens: {
+          accessToken: generateToken({ userId: user.id }),
+          refreshToken: generateRefreshToken({ userId: user.id }),
+          expiresIn: config.jwt.expiresIn,
+          refreshExpiresIn: config.jwt.refreshExpiresIn,
+        },
       });
     } catch (error) {
       logger.error(`❌ Error al cambiar contraseña: ${error.message}`);

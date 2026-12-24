@@ -43,6 +43,36 @@ const verifyJwtToken = async (token) => {
  * @param {string} [expiresIn] - Tiempo de expiración
  * @returns {string}
  */
+/**
+ * El token se emitió antes del último cambio de contraseña: esa sesión ya no vale
+ * (p. ej. alguien que entró con la contraseña vieja). `iat` está en segundos.
+ * @param {Object} user - Usuario con password_changed_at
+ * @param {Object} decoded - Token decodificado
+ * @returns {boolean}
+ */
+const issuedBeforePasswordChange = (user, decoded) => {
+  if (!user?.password_changed_at || !decoded?.iat) return false;
+  return decoded.iat < Math.floor(new Date(user.password_changed_at).getTime() / 1000);
+};
+
+/**
+ * Moderación: hasta cuándo está suspendida la cuenta (null si no lo está o ya terminó)
+ * @param {Object} user
+ * @returns {Date|null}
+ */
+const suspendedUntil = (user) => {
+  if (!user?.suspended_until) return null;
+  const until = new Date(user.suspended_until);
+  return until > new Date() ? until : null;
+};
+
+/** Respuesta de cuenta suspendida (la app muestra hasta cuándo) */
+const suspendedResponse = (res, until) => res.status(403).json({
+  error: 'account_suspended',
+  message: 'Cuenta suspendida',
+  suspended_until: until.toISOString(),
+});
+
 const generateToken = (payload, expiresIn = config.jwt.expiresIn) => {
   return jwt.sign(payload, config.jwt.secret, {
     expiresIn,
@@ -109,6 +139,16 @@ const verifyToken = async (req, res, next) => {
       });
     }
 
+    const until = suspendedUntil(user);
+    if (until) return suspendedResponse(res, until);
+
+    if (issuedBeforePasswordChange(user, decoded)) {
+      return res.status(401).json({
+        error: 'TokenExpired',
+        message: 'La sesión se cerró porque cambió la contraseña',
+      });
+    }
+
     // Añadir usuario al request
     req.user = user.toJSON();
     req.token = token;
@@ -156,7 +196,7 @@ const verifyTokenOptional = async (req, res, next) => {
       attributes: { exclude: ['password_hash'] },
     });
 
-    if (user && user.is_active) {
+    if (user && user.is_active && !suspendedUntil(user) && !issuedBeforePasswordChange(user, decoded)) {
       req.user = user.toJSON();
       req.token = token;
       req.userId = user.id;
@@ -289,6 +329,10 @@ const refreshTokens = async (refreshToken) => {
     if (!user || !user.is_active) {
       throw new Error('Usuario no válido');
     }
+    if (suspendedUntil(user)) throw new Error('Cuenta suspendida');
+    if (issuedBeforePasswordChange(user, decoded)) {
+      throw new Error('La sesión se cerró porque cambió la contraseña');
+    }
 
     const newAccessToken = generateToken({ userId: user.id });
     const newRefreshToken = generateRefreshToken({ userId: user.id });
@@ -311,4 +355,7 @@ module.exports = {
   generateRefreshToken,
   refreshTokens,
   verifyJwtToken,
+  issuedBeforePasswordChange,
+  suspendedUntil,
+  suspendedResponse,
 };

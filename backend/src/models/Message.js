@@ -11,7 +11,7 @@ const { DataTypes, Op } = require('sequelize');
  * @property {number} id - ID único
  * @property {number} conversation_id - ID de la conversación
  * @property {number} sender_id - ID del usuario que envió el mensaje
- * @property {string} message_type - Tipo: 'text', 'audio', 'image', 'video', 'file'
+ * @property {string} message_type - Tipo: 'text', 'audio', 'image', 'video', 'file', 'poll' (encuesta)
  * @property {string} content - Contenido del mensaje (texto)
  * @property {number} original_language_id - ID del idioma original
  * @property {string} translated_content - Contenido traducido
@@ -37,6 +37,9 @@ const { DataTypes, Op } = require('sequelize');
  * @param {import('sequelize').DataTypes} DataTypes
  * @returns {import('sequelize').Model} Modelo Message
  */
+// Tipos de mensaje (columna messages.message_type; ensureSchema la amplía si falta alguno)
+const MESSAGE_TYPES = ['text', 'audio', 'image', 'video', 'file', 'poll'];
+
 module.exports = (sequelize, DataTypes) => {
   const Message = sequelize.define(
     'Message',
@@ -64,7 +67,7 @@ module.exports = (sequelize, DataTypes) => {
         },
       },
       message_type: {
-        type: DataTypes.ENUM('text', 'audio', 'image', 'video', 'file'),
+        type: DataTypes.ENUM(...MESSAGE_TYPES),
         allowNull: false,
         defaultValue: 'text',
         field: 'message_type',
@@ -117,6 +120,13 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: true,
         defaultValue: null,
         field: 'audio_transcription',
+      },
+      // Frases de la transcripción con sus tiempos en segundos: [{ start, end, text }] (modo práctica)
+      transcription_segments: {
+        type: DataTypes.JSON,
+        allowNull: true,
+        defaultValue: null,
+        field: 'transcription_segments',
       },
       audio_transcription_language_id: {
         type: DataTypes.INTEGER,
@@ -376,6 +386,8 @@ module.exports = (sequelize, DataTypes) => {
         as: 'attachments',
         attributes: ['id', 'file_name', 'file_url', 'file_type', 'file_size', 'mime_type'],
       },
+      // Encuesta: solo el id (el detalle, con su traducción y resultados, se pide aparte)
+      { model: models.Poll, as: 'poll', attributes: ['id'], required: false },
       this.replyToInclude(),
     ];
 
@@ -429,6 +441,7 @@ module.exports = (sequelize, DataTypes) => {
           model: models.MessageAttachment,
           as: 'attachments',
         },
+        { model: models.Poll, as: 'poll', attributes: ['id'], required: false },
         this.replyToInclude(),
       ],
     });
@@ -526,3 +539,5 @@ module.exports = (sequelize, DataTypes) => {
 
   return Message;
 };
+
+module.exports.MESSAGE_TYPES = MESSAGE_TYPES;

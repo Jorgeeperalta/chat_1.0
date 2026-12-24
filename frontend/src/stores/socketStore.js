@@ -10,7 +10,12 @@ import { io } from 'socket.io-client';
 import { useAuthStore } from './authStore';
 import { useChatStore } from './chatStore';
 import { useConversationStore } from './conversationStore';
+import { useCallStore } from './callStore';
+import { usePollStore } from './pollStore';
 import { t } from '@/i18n';
+
+// Envío rechazado por un bloqueo (chat privado): el motivo se muestra traducido
+const MODERATION_CODES = ['blocked', 'blocked_by_you'];
 
 /**
  * @typedef {Object} SocketState
@@ -79,10 +84,9 @@ export const useSocketStore = defineStore('socket', () => {
         // polling primero y luego upgrade a websocket: funciona aunque el hosting (IIS)
         // no deje pasar WebSockets
         transports: ['polling', 'websocket'],
-        query: {
-          token: token,
-          userId: authStore.user?.id,
-        },
+        // El token va en el cuerpo del handshake, no en la URL: con polling la URL queda en los
+        // logs del servidor y de los proxies. Como función, en cada reconexión toma el token vigente.
+        auth: (callback) => callback({ token: authStore.getAccessToken || token }),
       });
       
       // Configurar escuchadores
@@ -180,6 +184,27 @@ export const useSocketStore = defineStore('socket', () => {
     socket.value.on('message_translation_updated', (data) => {
       chatStore.updateMessageTranslation(data);
     });
+
+    // Notas de voz: transcripción (para todos) y traducción hablada (para cada receptor)
+    // Videollamada entrante (si ya estás en esa llamada, no se muestra el aviso)
+    socket.value.on('call_started', (data) => {
+      if (window.location.pathname === `/call/${data.conversationId}`) return;
+      useCallStore().receiveInvite(data);
+    });
+
+    // El timbre se corta en todos lados: quien llama cortó o nadie atendió
+    socket.value.on('call_ended', (data) => useCallStore().handleCallEnded(data));
+    // La atendí o rechacé en otro dispositivo
+    socket.value.on('call_dismissed', (data) => useCallStore().handleCallDismissed(data));
+    // Alguien rechazó mi llamada
+    socket.value.on('call_declined', (data) => useCallStore().handleCallDeclined(data));
+
+    socket.value.on('message_transcribed', (data) => {
+      chatStore.applyTranscription(data);
+    });
+    socket.value.on('voice_translation_ready', (data) => {
+      chatStore.applyVoiceTranslation(data);
+    });
     
     // Evento: nuevo mensaje de audio
     socket.value.on('new_audio_message', (data) => {
@@ -191,6 +216,11 @@ export const useSocketStore = defineStore('socket', () => {
     socket.value.on('new_attachment_message', (data) => {
       chatStore.addTextMessage(data);
       conversationStore.handleNewMessage(data.conversationId, data.message);
+    });
+
+    // Evento: votaron o se cerró una encuesta (solo totales, nunca quién votó)
+    socket.value.on('poll_updated', (data) => {
+      usePollStore().applyUpdate(data);
     });
 
     // Evento: un mensaje fue editado
@@ -213,6 +243,13 @@ export const useSocketStore = defineStore('socket', () => {
     // Evento: el administrador agregó o quitó integrantes del grupo
     socket.value.on('participants_updated', (data) => {
       conversationStore.applyParticipants(data.conversation);
+    });
+
+    // Evento: un contacto (o yo, desde otro dispositivo) cambió la foto de perfil
+    socket.value.on('user_profile_updated', (data) => {
+      conversationStore.handleUserProfileUpdated(data);
+      chatStore.applySenderAvatar(data);
+      if (Number(data.userId) === Number(authStore.user?.id)) authStore.setAvatarUrl(data.avatar_url);
     });
 
     // Evento: me eliminaron de un grupo
@@ -239,6 +276,11 @@ export const useSocketStore = defineStore('socket', () => {
     // Evento: a alguien le llegaron o vio mensajes (✓✓ / ✓✓ azul)
     socket.value.on('receipts_updated', (data) => {
       chatStore.applyReceipt(data);
+    });
+
+    // Evento: el usuario leyó un chat (en este u otro dispositivo): limpia su contador y badge
+    socket.value.on('conversation_read', (data) => {
+      conversationStore.handleConversationRead(data);
     });
 
     socket.value.on('message_read_receipt', (data) => {
@@ -365,7 +407,7 @@ export const useSocketStore = defineStore('socket', () => {
     return new Promise((resolve, reject) => {
       socket.value.timeout(15000).emit('text_message', messageData, (timeoutError, response) => {
         if (timeoutError) return reject(new Error(t('errors.sendNotConfirmed')));
-        if (response?.error) return reject(new Error(response.error));
+        if (response?.error) return reject(new Error(MODERATION_CODES.includes(response.code) ? t(`moderation.errors.${response.code}`) : response.error));
         resolve(response);
       });
     });
@@ -382,7 +424,7 @@ export const useSocketStore = defineStore('socket', () => {
       // Más margen que el texto: el audio viaja en base64 y puede pesar varios MB
       socket.value.timeout(60000).emit('audio_message', messageData, (timeoutError, response) => {
         if (timeoutError) return reject(new Error(t('errors.audioNotConfirmed')));
-        if (response?.error) return reject(new Error(response.error));
+        if (response?.error) return reject(new Error(MODERATION_CODES.includes(response.code) ? t(`moderation.errors.${response.code}`) : response.error));
         resolve(response);
       });
     });
