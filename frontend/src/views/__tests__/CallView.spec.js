@@ -69,6 +69,30 @@ describe('CallView abierta desde la notificación', () => {
     expect(lk.startAudio).toHaveBeenCalled();
   });
 
+  it('un doble toque en Aceptar conecta una sola vez (sin participante fantasma)', async () => {
+    route.query = { join: '1', from: 'push' };
+    await mountCall();
+    await flushPromises();
+    const accept = document.querySelector(`[aria-label="${es.call.accept}"]`);
+    accept.click();
+    accept.click();
+    await flushPromises();
+    expect(api.post.mock.calls.filter(([url]) => url === '/api/rooms')).toHaveLength(1);
+    expect(lk.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('con la persona bloqueada muestra el motivo, no "no sos integrante"', async () => {
+    route.query = {};
+    api.post.mockImplementation(async (url) => {
+      if (url === '/api/rooms') throw Object.assign(new Error('403'), { response: { status: 403, data: { error: 'blocked_by_you' } } });
+      return { data: {} };
+    });
+    await mountCall();
+    await flushPromises();
+    expect(document.body.textContent).toContain(es.moderation.errors.blocked_by_you);
+    expect(lk.connect).not.toHaveBeenCalled();
+  });
+
   it('rechazar desde la notificación avisa al servidor y vuelve al chat', async () => {
     route.query = { join: '1', from: 'push' };
     await mountCall();

@@ -55,7 +55,8 @@ class StorageService {
       ? originalExt.toLowerCase()
       : `.${getAttachmentType(mimeType)?.ext || 'bin'}`;
     const timestamp = Date.now();
-    const random = crypto.randomBytes(4).toString('hex');
+    // 128 bits: el archivo se sirve sin sesión, así que el nombre no tiene que poder adivinarse
+    const random = crypto.randomBytes(16).toString('hex');
     
     // Limpiar el nombre del archivo
     const cleanBaseName = baseName

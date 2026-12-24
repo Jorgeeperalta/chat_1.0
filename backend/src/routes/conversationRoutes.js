@@ -186,7 +186,12 @@ router.patch(
       }
 
       const { conversationId } = req.params;
-      const updates = { ...req.body };
+      // Solo lo editable por un admin del grupo: el body completo permitiría cambiar type,
+      // created_by o is_archived (que oculta el grupo para todos)
+      const updates = {};
+      for (const field of ['name', 'description']) {
+        if (req.body[field] !== undefined) updates[field] = req.body[field];
+      }
 
       const conversation = await models.Conversation.findByPk(conversationId);
 

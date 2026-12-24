@@ -27,6 +27,7 @@ export function useLiveKitRoom() {
   const audioBlocked = ref(false); // el navegador no deja reproducir audio hasta un toque
   const micPublishFailed = ref(false); // conectado, pero el micrófono no se publicó (nadie te escucha)
   const revision = ref(0);
+  let disposed = false; // la pantalla de la llamada se cerró
 
   // Audio de los demás: un <audio> por pista, fuera de la vista
   const audioElements = new Map();
@@ -70,6 +71,12 @@ export function useLiveKitRoom() {
    * @param {boolean} [options.video=true]
    */
   const connect = async (url, token, { video = true } = {}) => {
+    // Una sala anterior todavía abierta quedaría como participante "fantasma" con el micrófono publicado
+    const previous = room.value;
+    if (previous && previous.state !== ConnectionState.Disconnected) {
+      await previous.disconnect().catch(() => {});
+    }
+
     state.value = 'connecting';
     error.value = null;
 
@@ -118,6 +125,11 @@ export function useLiveKitRoom() {
       state.value = 'error';
       error.value = connectError;
       throw connectError;
+    }
+    // Mientras conectaba se cerró la pantalla o empezó otra conexión: esta sala sobra
+    if (disposed || room.value !== current) {
+      await current.disconnect().catch(() => {});
+      return;
     }
     state.value = 'connected';
     audioBlocked.value = !current.canPlaybackAudio;
@@ -202,6 +214,7 @@ export function useLiveKitRoom() {
   };
 
   onBeforeUnmount(() => {
+    disposed = true;
     leave();
   });
 

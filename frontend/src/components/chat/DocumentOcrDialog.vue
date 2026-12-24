@@ -253,6 +253,7 @@ const process = async () => {
     snackbar?.error?.(
       status === 403 ? t('ocr.errorBusiness')
         : status === 413 ? t('ocr.errorTooBig', { size: MAX_FILE_MB })
+        : status === 429 ? t('errors.tooManyRequests')
           : error.response?.data?.message || t('ocr.errorRead')
     );
   } finally {

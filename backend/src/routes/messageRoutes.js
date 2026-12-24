@@ -7,6 +7,7 @@
 const express = require('express');
 const router = express.Router();
 const { body, validationResult, param, query } = require('express-validator');
+const rateLimit = require('express-rate-limit');
 const authMiddleware = require('../middleware/authMiddleware');
 const { models } = require('../models');
 const logger = require('../utils/logger');
@@ -530,7 +531,9 @@ router.post(
 
       const message = await models.Message.findByIdWithDetails(message_id);
 
-      if (!message) {
+      // La membresía se verificó sobre la conversación de la URL: el mensaje tiene que ser de esa
+      // misma conversación, si no cualquiera podría leer mensajes ajenos cambiando message_id.
+      if (!message || message.is_deleted || Number(message.conversation_id) !== Number(conversationId)) {
         return res.status(404).json({
           error: 'Not Found',
           message: 'Mensaje no encontrado',
@@ -941,9 +944,20 @@ router.post(
  * @body {string} language - Código del idioma elegido (es, en, pt...)
  * @access Privado (integrante de la conversación)
  */
+// Practicar una nota usa transcripción y traducción de Mistral: mismo tope que Aprender
+const practiceLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 60,
+  keyGenerator: (req) => `practice:${req.userId}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too_many', message: 'too_many' },
+});
+
 router.post(
   '/:messageId/practice',
   authMiddleware.verifyToken,
+  practiceLimiter,
   [
     param('messageId').isInt().withMessage('El ID del mensaje debe ser un número'),
     body('language').isString().isLength({ min: 2, max: 10 }).withMessage('Falta el idioma'),

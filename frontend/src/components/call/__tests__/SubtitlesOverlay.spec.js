@@ -7,6 +7,10 @@ const encoder = new TextEncoder();
 // Room mínima de livekit-client: text streams (finales) y DataReceived (interims)
 const makeRoom = () => ({
   localParticipant: { identity: 'user-1' },
+  remoteParticipants: new Map([
+    ['agent', { identity: 'agent', isAgent: true }],
+    ['user-6', { identity: 'user-6', isAgent: false }],
+  ]),
   textHandler: null,
   dataHandler: null,
   registerTextStreamHandler(topic, handler) { this.textHandler = handler; },
@@ -15,17 +19,18 @@ const makeRoom = () => ({
   off() { this.dataHandler = null; },
 });
 
-const interim = (room, { segment = 'SG_1', speaker = 'user-6', name = 'Ana', text, topic = 'converxar.interim' }) => {
+// from: quién publica (por defecto el agente de subtítulos)
+const interim = (room, { segment = 'SG_1', speaker = 'user-6', name = 'Ana', text, topic = 'converxar.interim', from = 'agent' }) => {
   room.dataHandler(encoder.encode(JSON.stringify({
     type: 'interim', segment_id: segment, speaker_identity: speaker, speaker_name: name, original_language: 'es', text,
-  })), undefined, undefined, topic);
+  })), room.remoteParticipants.get(from), undefined, topic);
 };
 
-const final = async (room, { segment = 'SG_1', speaker = 'user-6', name = 'Ana', language = 'en', text }) => {
+const final = async (room, { segment = 'SG_1', speaker = 'user-6', name = 'Ana', language = 'en', text, from = 'agent' }) => {
   await room.textHandler({
     info: { attributes: { 'lk.segment_id': segment, speaker_identity: speaker, speaker_name: name, language } },
     readAll: async () => text,
-  }, { identity: 'agent' });
+  }, { identity: from });
 };
 
 const lines = (wrapper) => wrapper.findAll('.subtitles__line').map(line => ({
@@ -83,6 +88,15 @@ describe('SubtitlesOverlay: subtítulos en vivo', () => {
     interim(room, { speaker: 'user-1', text: 'lo que digo yo' });
     interim(room, { segment: 'SG_9', text: 'otro tópico', topic: 'otra.cosa' });
     await final(room, { segment: 'SG_8', language: 'fr', text: 'Bonjour' });
+    await flushPromises();
+    expect(lines(wrapper)).toEqual([]);
+  });
+
+  it('descarta subtítulos que no publica el agente (falsos a nombre de otro)', async () => {
+    const wrapper = mountOverlay();
+    interim(room, { from: 'user-6', speaker: 'user-7', name: 'Beto', text: 'algo que Beto no dijo' });
+    await final(room, { from: 'user-6', segment: 'SG_5', speaker: 'user-7', name: 'Beto', text: 'Fake' });
+    await final(room, { from: 'desconocido', segment: 'SG_6', text: 'Fake 2' });
     await flushPromises();
     expect(lines(wrapper)).toEqual([]);
   });

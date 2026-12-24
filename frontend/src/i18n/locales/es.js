@@ -447,6 +447,7 @@ export default {
     success: 'Éxito',
     cancel: 'Cancelar',
     confirm: 'Confirmar',
+    confirmAction: '¿Seguro que querés continuar?',
     save: 'Guardar',
     delete: 'Eliminar',
     edit: 'Editar',

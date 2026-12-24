@@ -279,7 +279,11 @@ io.on('connection', (socket) => {
 
   // Evento: usuario está escribiendo
   socket.on('typing', (data) => {
-    socket.to(String(data.conversationId)).emit('user_typing', {
+    // Solo dentro de una sala a la que entró con 'join' (que valida la membresía):
+    // si no, cualquiera podría mandar avisos de "escribiendo" a chats ajenos
+    const room = String(data?.conversationId);
+    if (!socket.rooms.has(room)) return;
+    socket.to(room).emit('user_typing', {
       userId: socket.userId,
       conversationId: data.conversationId,
       isTyping: data.isTyping,
@@ -363,6 +367,10 @@ const startServer = async () => {
     logger.info(`🌍 Entorno: ${config.env}`);
     logger.info(`🗄️ Base de datos: ${config.database.host}:${config.database.port}/${config.database.name}`);
   });
+
+  // Limpieza diaria de datos vencidos (caché de traducciones, sesiones, enlaces de recuperación).
+  // Solo en producción, como el reinicio del estado en línea.
+  if (!config.isDevelopment) require('./services/cleanupService').start();
 
   // Manejo de señales de terminación
   process.on('SIGTERM', async () => {

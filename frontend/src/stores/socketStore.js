@@ -84,10 +84,9 @@ export const useSocketStore = defineStore('socket', () => {
         // polling primero y luego upgrade a websocket: funciona aunque el hosting (IIS)
         // no deje pasar WebSockets
         transports: ['polling', 'websocket'],
-        query: {
-          token: token,
-          userId: authStore.user?.id,
-        },
+        // El token va en el cuerpo del handshake, no en la URL: con polling la URL queda en los
+        // logs del servidor y de los proxies. Como función, en cada reconexión toma el token vigente.
+        auth: (callback) => callback({ token: authStore.getAccessToken || token }),
       });
       
       // Configurar escuchadores

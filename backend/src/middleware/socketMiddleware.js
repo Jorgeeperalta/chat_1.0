@@ -44,7 +44,8 @@ const AUDIO_EXTENSIONS = {
 const authenticateSocket = async (socket, next) => {
   try {
     // Obtener token del query string o headers
-    let token = socket.handshake.query.token || socket.handshake.headers.authorization;
+    // auth (cuerpo del handshake) es lo que manda la app; query queda solo para clientes viejos en caché
+    let token = socket.handshake.auth?.token || socket.handshake.query.token || socket.handshake.headers.authorization;
     
     if (!token) {
       return next(new Error('Token de autenticación no proporcionado'));
@@ -493,6 +494,9 @@ const handleMessageDelivered = async (socket, data, io) => {
 
     const message = await models.Message.findByPk(messageId, { attributes: ['id', 'conversation_id'] });
     if (!message) throw new Error('Mensaje no encontrado');
+    if (!(await models.UserConversation.isMember(socket.userId, message.conversation_id))) {
+      throw new Error('No sos integrante de la conversación');
+    }
 
     await models.Message.markAsDelivered(messageId);
     await receiptService.markDelivered(io, socket.userId, message.conversation_id, message.id);

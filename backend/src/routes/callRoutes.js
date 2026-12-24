@@ -40,6 +40,19 @@ const notMember = (res) => res.status(403).json({
   message: 'No eres integrante de esta conversación',
 });
 
+// Chat privado con alguien bloqueado (en cualquier dirección): no se llama ni se entra a la llamada.
+// Responde y devuelve true si hay bloqueo.
+const rejectIfBlocked = async (res, conversationId, userId) => {
+  try {
+    await blockService.assertCanContact(conversationId, userId);
+    return false;
+  } catch (error) {
+    if (!(error instanceof blockService.ModerationError)) throw error;
+    res.status(error.status).json({ error: error.code, message: blockService.BLOCK_MESSAGES[error.code] });
+    return true;
+  }
+};
+
 // ---------------------------------------------------------------------------
 // POST /api/rooms
 // ---------------------------------------------------------------------------
@@ -68,13 +81,7 @@ roomsRouter.post(
 
       if (!(await models.UserConversation.isMember(req.userId, conversationId))) return notMember(res);
 
-      // Chat privado con alguien bloqueado (en cualquier dirección): no se llama
-      try {
-        await blockService.assertCanContact(conversationId, req.userId);
-      } catch (error) {
-        if (!(error instanceof blockService.ModerationError)) throw error;
-        return res.status(error.status).json({ error: error.code, message: blockService.BLOCK_MESSAGES[error.code] });
-      }
+      if (await rejectIfBlocked(res, conversationId, req.userId)) return;
 
       if (record && !livekitService.isRecordingConfigured()) {
         return res.status(400).json({
@@ -190,19 +197,24 @@ livekitRouter.post(
         return res.status(400).json({ error: 'Bad Request', message: 'Sala no válida' });
       }
       if (!(await models.UserConversation.isMember(req.userId, conversationId))) return notMember(res);
+      // Sin esto, alguien bloqueado podría sumarse a una llamada ya en curso pidiendo el token directo
+      if (await rejectIfBlocked(res, conversationId, req.userId)) return;
 
       const user = await models.User.findByPk(req.userId, {
         attributes: ['id', 'username', 'first_name', 'last_name', 'avatar_url', 'subtitle_language'],
         include: [{ model: models.Language, as: 'preferredLanguage', attributes: ['code'] }],
       });
 
-      // Entra a la llamada: deja de sonarle en sus otros dispositivos
+      const token = await livekitService.createAccessToken(user, roomName);
+
+      // Entra a la llamada: deja de sonarle en sus otros dispositivos (recién con el token
+      // firmado; si la firma falla, el timbre sigue sonando)
       callRingService.answered(req.app.get('io'), conversationId, req.userId);
 
       res.json({
         success: true,
         url: config.livekit.url,
-        token: await livekitService.createAccessToken(user, roomName),
+        token,
         identity: `user-${user.id}`,
         subtitleLanguage: livekitService.subtitleLanguageOf(user),
       });

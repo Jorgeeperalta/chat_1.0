@@ -80,6 +80,10 @@ const upsertLine = (line) => {
 
 const isOwn = (identity) => Boolean(identity) && identity === props.room?.localParticipant?.identity;
 
+// Solo el agente de subtítulos publica en estos tópicos: lo que mande cualquier otro participante
+// (subtítulos inventados a nombre de otro) se descarta
+const isAgentIdentity = (identity) => Boolean(identity) && props.room?.remoteParticipants?.get?.(identity)?.isAgent === true;
+
 const speakerLine = (identity, name) => {
   const userId = Number(String(identity).replace(/^user-/, '')) || identity;
   return { speaker: name || identity, color: getAvatarColor(userId) };
@@ -92,6 +96,7 @@ const markFinalized = (id) => {
 
 // Frase terminada (y traducida si hacía falta): reemplaza el interim de esa frase
 const onCaption = async (reader, participantInfo) => {
+  if (!isAgentIdentity(participantInfo?.identity)) return;
   const attributes = reader.info?.attributes || {};
   const text = (await reader.readAll()).trim();
   if (!text) return;
@@ -110,6 +115,7 @@ const decoder = new TextDecoder();
 // Lo que se va diciendo: en el idioma original, atenuado, palabra a palabra
 const onData = (payload, participant, kind, topic) => {
   if (topic !== INTERIM_TOPIC || !props.showInterim) return;
+  if (!participant?.isAgent) return;
   let data;
   try {
     data = JSON.parse(decoder.decode(payload));

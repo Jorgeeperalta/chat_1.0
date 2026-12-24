@@ -108,6 +108,7 @@ const ERRORS = {
   no_transcription: 'practice.noTranscription',
   practice_unavailable: 'practice.unavailable',
   practice_generation_failed: 'practice.unavailable',
+  too_many: 'learn.errors.tooMany',
 };
 
 const load = async () => {

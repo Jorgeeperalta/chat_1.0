@@ -87,7 +87,9 @@ const createAccessToken = async (user, roomName) => {
     room: roomName,
     canPublish: true,
     canSubscribe: true,
-    canPublishData: true,
+    // Los usuarios no publican datos: los subtítulos (text streams y data packets) los manda
+    // solo el agente, con su propio token. Así nadie puede inventar subtítulos a nombre de otro.
+    canPublishData: false,
     // Para cambiar el idioma de subtítulos durante la llamada (setAttributes)
     canUpdateOwnMetadata: true,
   });

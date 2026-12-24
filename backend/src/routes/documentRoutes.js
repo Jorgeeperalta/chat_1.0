@@ -6,6 +6,7 @@
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
+const rateLimit = require('express-rate-limit');
 const config = require('../config');
 const { models } = require('../models');
 const logger = require('../utils/logger');
@@ -63,9 +64,20 @@ const receiveDocuments = (req, res, next) => {
  * Responde un resultado por archivo, en el mismo orden; si uno falla, los demás siguen.
  * @access Privado (cuentas empresariales)
  */
+// Cada lectura manda hasta varios archivos grandes a Mistral: tope por usuario, antes de recibirlos
+const ocrLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => `ocr:${req.userId}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too_many', message: 'too_many' },
+});
+
 router.post(
   '/ocr',
   requireBusinessAccount,
+  ocrLimiter,
   receiveDocuments,
   async (req, res, next) => {
     try {

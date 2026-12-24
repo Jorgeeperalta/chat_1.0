@@ -140,13 +140,13 @@ const errorHandler = (error, req, res, next) => {
     message = error.message;
     if (error.code === 'LIMIT_FILE_SIZE') {
       statusCode = 413; // la app lo muestra como "archivo demasiado grande"
-      message = `El archivo es demasiado grande. Máximo permitido: ${storageService.localConfig.maxFileSizeMB}MB`;
+      message = `El archivo es demasiado grande. Máximo permitido: ${config.storage.local.maxFileSizeMB}MB`;
     } else if (error.code === 'LIMIT_UNEXPECTED_FILE') {
       message = 'Se esperaba un archivo pero no se proporcionó';
     }
   } else if (error.code === 'LIMIT_FILE_SIZE') {
-    statusCode = 400;
-    message = `El archivo es demasiado grande. Máximo permitido: ${storageService.localConfig.maxFileSizeMB}MB`;
+    statusCode = 413;
+    message = `El archivo es demasiado grande. Máximo permitido: ${config.storage.local.maxFileSizeMB}MB`;
   }
 
   // Loguear el error

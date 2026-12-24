@@ -355,7 +355,12 @@ watch(state, (value) => {
 
 const chatRoute = () => ({ name: 'conversation', params: { conversationId: props.conversationId } });
 
+// Un doble toque en Aceptar (o Aceptar + montaje) no tiene que abrir dos conexiones
+let joining = false;
+
 const join = async () => {
+  if (joining || phase.value === 'in-call') return;
+  joining = true;
   try {
     const conversationId = Number(props.conversationId);
     const created = await api.post('/api/rooms', { conversationId, notify: route.query.join !== '1' });
@@ -367,11 +372,15 @@ const join = async () => {
     if (audioBlocked.value) await startAudio().catch(() => {});
   } catch (joinError) {
     const status = joinError.response?.status;
+    const code = joinError.response?.data?.error;
     errorText.value = status === 503 ? t('call.notConfigured')
-      : status === 403 ? t('call.notMember')
-        : t('call.connectError');
+      : ['blocked', 'blocked_by_you'].includes(code) ? t(`moderation.errors.${code}`)
+        : status === 403 ? t('call.notMember')
+          : t('call.connectError');
     phase.value = 'error';
     console.error('Error al entrar a la videollamada:', joinError, error.value);
+  } finally {
+    joining = false;
   }
 };
 
@@ -438,13 +447,15 @@ const declineFromPush = async () => {
 };
 
 // Me rechazaron: aviso; en un chat privado sin nadie más en la sala, la llamada termina
+let declinedTimer = null;
 watch(() => callStore.declined, async (data) => {
   if (!data || Number(data.conversationId) !== Number(props.conversationId)) return;
   declinedText.value = t('call.declinedBy', { name: getUserDisplayName(data.user) });
   declinedNotice.value = true;
   const alone = participants.value.length <= 1;
   if (data.everyoneDeclined && alone && conversation.value?.type !== 'group') {
-    setTimeout(async () => {
+    clearTimeout(declinedTimer);
+    declinedTimer = setTimeout(async () => {
       if (participants.value.length > 1) return;
       await leave();
       router.replace(chatRoute());
@@ -460,7 +471,10 @@ onMounted(() => {
 });
 
 // Salir de la pantalla sin colgar (atrás del navegador): también corta el timbre
-onBeforeUnmount(cancelRinging);
+onBeforeUnmount(() => {
+  clearTimeout(declinedTimer);
+  cancelRinging();
+});
 </script>
 
 <style lang="scss" scoped>
