@@ -7,6 +7,7 @@
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const logger = require('../utils/logger');
+const uploadsAuth = require('./uploadsAuth');
 const { models } = require('../models');
 
 /**
@@ -153,6 +154,9 @@ const verifyToken = async (req, res, next) => {
     req.user = user.toJSON();
     req.token = token;
     req.userId = user.id;
+
+    // Cookie para ver fotos y audios de /uploads (el navegador la manda sola con <img>/<audio>)
+    uploadsAuth.issueMediaCookie(req, res, user.id);
 
     next();
   } catch (error) {

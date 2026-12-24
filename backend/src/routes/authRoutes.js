@@ -13,6 +13,7 @@ const logger = require('../utils/logger');
 const { pickFields } = require('../utils/pickFields');
 const { models } = require('../models');
 const { generateToken, generateRefreshToken } = require('../middleware/authMiddleware');
+const uploadsAuth = require('../middleware/uploadsAuth');
 const authMiddleware = require('../middleware/authMiddleware');
 const rateLimit = require('express-rate-limit');
 const passwordResetService = require('../services/passwordResetService');
@@ -123,6 +124,7 @@ router.post(
       // Generar tokens
       const accessToken = generateToken({ userId: user.id });
       const refreshToken = generateRefreshToken({ userId: user.id });
+      uploadsAuth.issueMediaCookie(req, res, user.id);
 
       logger.info(`👤 Nuevo usuario registrado: ${username} (ID: ${user.id})`);
 
@@ -243,6 +245,7 @@ router.post(
       // Generar tokens
       const accessToken = generateToken({ userId: user.id });
       const refreshToken = generateRefreshToken({ userId: user.id });
+      uploadsAuth.issueMediaCookie(req, res, user.id);
 
       logger.info(`🔐 Usuario ${user.username} inició sesión (ID: ${user.id})`);
 
@@ -294,6 +297,8 @@ router.post('/logout', authMiddleware.verifyToken, async (req, res, next) => {
 
     // Expirar sesiones
     await models.UserSession.expireUserSessions(req.userId);
+    // Sin sesión, tampoco acceso a fotos y audios
+    uploadsAuth.clearMediaCookie(req, res);
 
     logger.info(`🔚 Usuario ${req.user.username} cerró sesión (ID: ${req.userId})`);
 

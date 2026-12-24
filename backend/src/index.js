@@ -40,6 +40,7 @@ const livekitService = require('./services/livekitService');
 
 // Importar middleware
 const { errorHandler } = require('./middleware/errorHandler');
+const uploadsAuth = require('./middleware/uploadsAuth');
 const authMiddleware = require('./middleware/authMiddleware');
 const socketMiddleware = require('./middleware/socketMiddleware');
 
@@ -115,7 +116,8 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Servir archivos estáticos (uploads)
 // Se usa el mismo directorio en el que storageService guarda los archivos
-app.use('/uploads', express.static(path.resolve(config.storage.local.uploadsDir)));
+// uploadsAuth.guard: según UPLOADS_AUTH_MODE solo registra o exige la cookie de sesión
+app.use('/uploads', uploadsAuth.guard, express.static(path.resolve(config.storage.local.uploadsDir)));
 
 // Rate limiting
 const limiter = rateLimit({
@@ -149,6 +151,8 @@ app.get('/health', async (req, res) => {
     // Correo (recuperar contraseña): ok | not configured | error: ...
     mail: mailService.getStatus(),
     videoCalls: livekitService.isConfigured() ? 'configured' : 'not configured',
+    // Pedidos a /uploads con y sin cookie desde que arrancó (para decidir cuándo exigirla)
+    uploadsAuth: uploadsAuth.getStats(),
     node: process.version,
   });
 });

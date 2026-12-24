@@ -207,6 +207,8 @@ const config = {
   // ============================================
   storage: {
     type: process.env.STORAGE_TYPE || 'local',
+    // Acceso a /uploads con la cookie de sesión: off | log (solo registra) | enforce (exige cookie)
+    uploadsAuthMode: process.env.UPLOADS_AUTH_MODE || 'log',
     
     // Configuración para almacenamiento local
     local: {
