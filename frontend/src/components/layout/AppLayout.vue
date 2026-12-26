@@ -10,20 +10,20 @@
     <v-app-bar
       app
       :model-value="!(isMobile && currentRoute.name === 'conversation')"
-      :elevation="appBarElevation"
-      color="primary"
+      elevation="0"
+      border="b"
+      color="surface"
       density="comfortable"
     >
       <!-- Botón para abrir/cerrar el menú lateral (arranca cerrado, también en escritorio) -->
       <v-app-bar-nav-icon
         variant="text"
-        color="white"
         @click="drawer = !drawer"
       />
 
       <!-- Logo -->
-      <v-toolbar-title class="text-white font-weight-bold flex-shrink-0">
-        <router-link :to="{ name: 'home' }" class="text-white text-decoration-none">
+      <v-toolbar-title class="text-primary font-weight-bold flex-shrink-0">
+        <router-link :to="{ name: 'home' }" class="text-primary text-decoration-none">
           {{ $t('app.name') }}
         </router-link>
       </v-toolbar-title>
@@ -43,7 +43,6 @@
             v-bind="menuProps"
             variant="text"
             icon="mdi-translate"
-            color="white"
             :aria-label="currentLanguageName"
           />
           <v-btn
@@ -51,7 +50,6 @@
             v-bind="menuProps"
             variant="text"
             prepend-icon="mdi-translate"
-            class="text-white"
           >
             {{ currentLanguageName }}
           </v-btn>
@@ -102,7 +100,7 @@
             </v-avatar>
             <span
               v-if="!isMobile"
-              class="ml-2 text-white"
+              class="ml-2"
             >
               {{ currentUserFullName }}
             </span>
@@ -351,10 +349,6 @@ const isMobile = computed(() => device?.isMobile?.value || false);
 const navigationWidth = computed(() => {
   if (isMobile.value) return 300;
   return rail.value ? 72 : 300;
-});
-
-const appBarElevation = computed(() => {
-  return themeStore.currentTheme === 'dark' ? 4 : 2;
 });
 
 const currentRoute = computed(() => route);

@@ -267,8 +267,8 @@ const handleLogin = async () => {
 
   // Diálogo de error
   :deep(.error) {
-    background-color: rgba(244, 67, 54, 0.1);
-    color: #FF5252;
+    background-color: rgba(var(--v-theme-error), 0.1);
+    color: rgb(var(--v-theme-error));
   }
 }
 </style>

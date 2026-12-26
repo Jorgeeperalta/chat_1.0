@@ -817,11 +817,13 @@ const formatDate = (dateString) => {
   position: relative;
 
   &.message-sent {
+    // La burbuja propia siempre es azul con texto blanco (también en modo oscuro)
+    --v-theme-on-primary: 255, 255, 255;
     align-self: flex-end;
     flex-direction: row-reverse;
 
     .message-content {
-      background: linear-gradient(135deg, rgb(var(--v-theme-primary)), rgba(var(--v-theme-primary), 0.85));
+      background: var(--app-bubble-sent, rgb(var(--v-theme-primary)));
       color: rgb(var(--v-theme-on-primary));
       border-radius: 18px 18px 4px 18px;
     }
@@ -1265,9 +1267,9 @@ const formatDate = (dateString) => {
 .message-status {
   opacity: 0.75;
 
-  // Visto: celeste, legible tanto sobre la burbuja azul como en modo oscuro
+  // Visto: cian claro sobre la burbuja azul (5.4:1)
   &.message-status--read {
-    color: #7fdcff !important;
+    color: #A5F3FC !important;
     opacity: 1;
   }
 

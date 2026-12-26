@@ -58,9 +58,11 @@ const baseLanguage = (code) => String(code || '').toLowerCase().split(/[-_]/)[0]
  * @param {string} languageCode - Idioma del texto
  * @param {'female'|'male'|null} gender - Preferencia del emisor
  * @param {Object} [overrides] - config.mistral.ttsVoices: {"es":{"male":"id","default":"id"}}
+ * @param {string} [model] - Modelo de TTS en uso: se descartan las voces que el catálogo marca como
+ *   no compatibles (Mistral sumó voces que solo andan en modelos más nuevos y responden 400)
  * @returns {string|null} voice_id, o null si ningún voz habla ese idioma
  */
-const selectVoice = (voices, languageCode, gender, overrides = {}) => {
+const selectVoice = (voices, languageCode, gender, overrides = {}, model = null) => {
   const language = baseLanguage(languageCode);
   const custom = overrides[language];
   if (custom) {
@@ -68,8 +70,12 @@ const selectVoice = (voices, languageCode, gender, overrides = {}) => {
     if (chosen) return chosen;
   }
 
+  const fitsModel = (voice) => !model || !Array.isArray(voice.compatible_tts_models)
+    || voice.compatible_tts_models.includes(model);
   const candidates = (voices || []).filter(voice =>
-    (voice.languages || []).some(code => baseLanguage(code) === language) && !isEmotionVariant(voice)
+    (voice.languages || []).some(code => baseLanguage(code) === language)
+    && !isEmotionVariant(voice)
+    && fitsModel(voice)
   );
   if (candidates.length === 0) return null;
 
@@ -205,7 +211,7 @@ class MistralAudioService {
    * @returns {Promise<string|null>}
    */
   async pickVoice(languageCode, gender) {
-    return selectVoice(await this.getVoices(), languageCode, gender, config.mistral.ttsVoices);
+    return selectVoice(await this.getVoices(), languageCode, gender, config.mistral.ttsVoices, config.mistral.ttsModel);
   }
 }
 

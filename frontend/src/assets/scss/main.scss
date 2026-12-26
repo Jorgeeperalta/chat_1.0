@@ -2,47 +2,68 @@
 // Variables (derivadas del tema de Vuetify para soportar claro/oscuro)
 // ============================================
 :root {
-  --primary-color: #1867C0;
-  --secondary-color: #5CBBF6;
-  --accent-color: #42D692;
-  --error-color: #FF5252;
-  --info-color: #2196F3;
-  --success-color: #4CAF50;
-  --warning-color: #FFC107;
+  // Paleta del panel de control (ver main.js)
+  --primary-color: #1D4ED8;
+  --secondary-color: #475569;
+  --accent-color: #047857;
+  --error-color: #E11D48;
+  --info-color: #2563EB;
+  --success-color: #047857;
+  --warning-color: #B45309;
 
+  // Fuente del sistema, como el panel (Tailwind): nativa en cada dispositivo y sin descarga
+  --app-font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+
+  // Esquinas del panel: rounded-lg (8px), rounded-xl (12px), rounded-2xl (16px)
   --app-radius-sm: 8px;
-  --app-radius-md: 14px;
-  --app-radius-lg: 22px;
+  --app-radius-md: 12px;
+  --app-radius-lg: 16px;
   --app-transition: 0.2s ease;
 }
 
 // Tokens que dependen del tema activo (Vuetify expone --v-theme-* en .v-theme--*)
+// Aspecto plano como el panel: --app-shadow-sm es "none" (bordes en vez de sombras);
+// --app-shadow-md queda para lo que flota (botón de enviar, menús)
 .v-theme--light {
-  --app-bg: #EEF2F7;
+  --app-bg: #F8FAFC; // slate-50
   --app-surface: #FFFFFF;
-  --app-border: rgba(15, 23, 42, 0.12);
-  --app-border-strong: rgba(15, 23, 42, 0.28);
-  --app-text: #1E1E1E;
-  --app-text-muted: rgba(15, 23, 42, 0.6);
+  --app-border: #E2E8F0; // slate-200
+  --app-border-strong: #CBD5E1; // slate-300
+  --app-text: #0F172A; // slate-900
+  --app-text-muted: #64748B; // slate-500
   --app-bubble-received: #FFFFFF;
-  --app-bubble-received-text: #1E1E1E;
-  --app-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --app-bubble-received-text: #0F172A;
+  --app-bubble-sent: #1D4ED8; // blue-700, texto blanco 6.7:1
+  --app-shadow-sm: none;
   --app-shadow-md: 0 4px 14px rgba(15, 23, 42, 0.10);
-  --app-scrollbar: rgba(15, 23, 42, 0.22);
+  --app-scrollbar: #CBD5E1;
 }
 
 .v-theme--dark {
-  --app-bg: #0F1419;
-  --app-surface: #1A2027;
-  --app-border: rgba(255, 255, 255, 0.12);
-  --app-border-strong: rgba(255, 255, 255, 0.32);
-  --app-text: #E8EAED;
-  --app-text-muted: rgba(255, 255, 255, 0.6);
-  --app-bubble-received: #242B33;
-  --app-bubble-received-text: #E8EAED;
-  --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --app-bg: #020617; // slate-950
+  --app-surface: #0F172A; // slate-900
+  --app-border: #1E293B; // slate-800
+  --app-border-strong: #334155; // slate-700
+  --app-text: #F1F5F9; // slate-100
+  --app-text-muted: #94A3B8; // slate-400
+  --app-bubble-received: #1E293B; // slate-800
+  --app-bubble-received-text: #F1F5F9;
+  --app-bubble-sent: #1D4ED8; // igual que en claro: el primary oscuro (blue-400) no da contraste con blanco
+  --app-shadow-sm: none;
   --app-shadow-md: 0 4px 14px rgba(0, 0, 0, 0.45);
-  --app-scrollbar: rgba(255, 255, 255, 0.22);
+  --app-scrollbar: #334155;
+}
+
+// Vuetify trae Roboto en .v-application y en las clases de tipografía: la fuente del sistema
+.v-application,
+.v-application [class*='text-h'],
+.v-application [class*='text-subtitle'],
+.v-application [class*='text-body'],
+.v-application .text-button,
+.v-application .text-caption,
+.v-application .text-overline {
+  font-family: var(--app-font) !important;
 }
 
 // ============================================
@@ -58,7 +79,7 @@ html,
 body {
   height: 100%;
   margin: 0;
-  font-family: 'Roboto', sans-serif;
+  font-family: var(--app-font);
   -webkit-font-smoothing: antialiased;
 }
 

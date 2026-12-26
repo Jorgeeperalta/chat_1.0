@@ -42,6 +42,17 @@ describe('selectVoice', () => {
     expect(selectVoice(CATALOG, 'es', null, { es: { default: 'otra' } })).toBe('otra');
   });
 
+  it('descarta voces que no andan con el modelo en uso (dic. 2026: hombres en francés solo en 3-1)', () => {
+    const catalog = [
+      { slug: 'voice_3161', languages: ['fr'], gender: 'male', type: 'preset', kind: 'pvc', compatible_tts_models: ['voxtral-mini-tts-3-1'] },
+      { slug: 'voice_592', languages: ['fr'], gender: 'female', type: 'preset', kind: 'pvc', compatible_tts_models: ['voxtral-mini-tts-3-0', 'voxtral-mini-tts-3-1'] },
+    ];
+    expect(selectVoice(catalog, 'fr', 'male', {}, 'voxtral-mini-tts-3-0')).toBe('voice_592');
+    expect(selectVoice(catalog, 'fr', 'male', {}, 'voxtral-mini-tts-3-1')).toBe('voice_3161');
+    // Sin el dato en el catálogo (catálogo incluido, voces propias) no se descarta nada
+    expect(selectVoice(CATALOG, 'fr', 'female', {}, 'voxtral-mini-tts-3-0')).toBe('voice_592');
+  });
+
   it('sin voz para el idioma devuelve null', () => {
     expect(selectVoice(CATALOG, 'xx', 'male')).toBeNull();
   });

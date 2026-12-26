@@ -1030,7 +1030,6 @@ watch(() => conversationId.value, async (newId, oldId) => {
     padding-bottom: max(10px, env(safe-area-inset-bottom));
     background-color: var(--app-surface);
     border-top: 1px solid var(--app-border);
-    box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.05);
   }
 
   // Barra "Respondiendo a… / Editando" sobre el input

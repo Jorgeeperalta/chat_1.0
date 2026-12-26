@@ -37,7 +37,7 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         orientation: 'any',
-        theme_color: '#1867C0',
+        theme_color: '#0F172A', // barra de navegación de Android: solo admite un color, va el del modo oscuro
         // Pantalla de carga al abrir la app instalada: mismo azul oscuro que el ícono
         background_color: '#050A2A',
         categories: ['social', 'communication'],

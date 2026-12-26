@@ -10,7 +10,6 @@ import { createVuetify } from 'vuetify';
 import { aliases, mdi } from 'vuetify/iconsets/mdi';
 import * as components from 'vuetify/components';
 import * as directives from 'vuetify/directives';
-import WebFont from 'webfontloader';
 
 // Importar estilos
 import 'vuetify/styles';
@@ -33,33 +32,49 @@ import { i18n } from './i18n';
 // CONFIGURACIÓN DE VUETIFY
 // ============================================
 
+// Paleta del panel de control (Tailwind "slate" + azul), plana: bordes finos en vez de sombras.
+// Todas las combinaciones de texto/fondo cumplen contraste AA (4,5:1).
 const lightTheme = {
   dark: false,
   colors: {
-    primary: import.meta.env.VITE_LIGHT_THEME_PRIMARY || '#1867C0',
-    secondary: import.meta.env.VITE_LIGHT_THEME_SECONDARY || '#5CBBF6',
-    accent: import.meta.env.VITE_LIGHT_THEME_ACCENT || '#42D692',
-    error: '#FF5252',
-    info: '#2196F3',
-    success: '#4CAF50',
-    warning: '#FFC107',
-    background: '#F5F5F5',
+    primary: import.meta.env.VITE_LIGHT_THEME_PRIMARY || '#1D4ED8', // blue-700
+    secondary: import.meta.env.VITE_LIGHT_THEME_SECONDARY || '#475569', // slate-600
+    accent: import.meta.env.VITE_LIGHT_THEME_ACCENT || '#047857', // emerald-700
+    error: '#E11D48', // rose-600
+    info: '#2563EB', // blue-600
+    success: '#047857', // emerald-700
+    warning: '#B45309', // amber-700
+    background: '#F8FAFC', // slate-50
     surface: '#FFFFFF',
+    'on-background': '#0F172A', // slate-900
+    'on-surface': '#0F172A',
+  },
+  // Bordes de Vuetify teñidos de slate. La opacidad queda la de Vuetify (0.12): divisores,
+  // alertas y barras de progreso la usan sobre su propio color y con 1 se verían sólidos.
+  // slate-900 al 12% sobre blanco ≈ slate-200 del panel.
+  variables: {
+    'border-color': '#0F172A',
   },
 };
 
 const darkTheme = {
   dark: true,
   colors: {
-    primary: import.meta.env.VITE_DARK_THEME_PRIMARY || '#1867C0',
-    secondary: import.meta.env.VITE_DARK_THEME_SECONDARY || '#5CBBF6',
-    accent: import.meta.env.VITE_DARK_THEME_ACCENT || '#42D692',
-    error: '#FF5252',
-    info: '#2196F3',
-    success: '#4CAF50',
-    warning: '#FFC107',
-    background: '#121212',
-    surface: '#1E1E1E',
+    primary: import.meta.env.VITE_DARK_THEME_PRIMARY || '#60A5FA', // blue-400
+    secondary: import.meta.env.VITE_DARK_THEME_SECONDARY || '#334155', // slate-700
+    accent: import.meta.env.VITE_DARK_THEME_ACCENT || '#34D399', // emerald-400
+    error: '#FB7185', // rose-400
+    info: '#60A5FA', // blue-400
+    success: '#34D399', // emerald-400
+    warning: '#FBBF24', // amber-400
+    background: '#020617', // slate-950
+    surface: '#0F172A', // slate-900
+    'on-background': '#F1F5F9', // slate-100
+    'on-surface': '#F1F5F9',
+  },
+  // slate-100 al 12% sobre slate-900 ≈ slate-800 del panel
+  variables: {
+    'border-color': '#F1F5F9',
   },
 };
 
@@ -88,9 +103,18 @@ const vuetify = createVuetify({
       rounded: 'lg',
       elevation: 0,
     },
+    // Plano como el panel: borde fino, sin sombra
     VCard: {
       rounded: 'lg',
-      elevation: 2,
+      elevation: 0,
+      border: true,
+    },
+    // Lo que flota sobre la pantalla sí lleva sombra (como los modales del panel)
+    VDialog: {
+      VCard: { elevation: 12, border: false },
+    },
+    VMenu: {
+      VCard: { elevation: 8, border: false },
     },
     VTextField: {
       density: 'comfortable',
@@ -124,12 +148,7 @@ app.use(vuetify);
 app.use(i18n);
 app.use(router);
 
-// Cargar fuentes
-WebFont.load({
-  google: {
-    families: ['Roboto:100,300,400,500,700,900&display=swap'],
-  },
-});
+// Fuente del sistema (como el panel): sin descargar Roboto de Google, ver main.scss
 
 // Configurar tema inicial
 const themeStore = useThemeStore();

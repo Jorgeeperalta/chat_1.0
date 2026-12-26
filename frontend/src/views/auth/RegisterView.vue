@@ -439,13 +439,13 @@ onMounted(() => {
 
   // Diálogos
   :deep(.success) {
-    background-color: rgba(76, 175, 80, 0.1);
-    color: #4CAF50;
+    background-color: rgba(var(--v-theme-success), 0.1);
+    color: rgb(var(--v-theme-success));
   }
 
   :deep(.error) {
-    background-color: rgba(244, 67, 54, 0.1);
-    color: #FF5252;
+    background-color: rgba(var(--v-theme-error), 0.1);
+    color: rgb(var(--v-theme-error));
   }
 }
 

@@ -8,12 +8,13 @@
     <!-- Barra superior -->
     <v-app-bar
       app
-      :elevation="2"
-      color="primary"
+      elevation="0"
+      border="b"
+      color="surface"
       density="comfortable"
     >
       <!-- Logo -->
-      <v-toolbar-title class="text-white font-weight-bold">
+      <v-toolbar-title class="text-primary font-weight-bold">
         {{ $t('app.name') }}
       </v-toolbar-title>
 
@@ -24,7 +25,6 @@
       <v-btn
         v-if="isAuthenticated"
         variant="text"
-        color="white"
         :to="{ name: 'home' }"
         prepend-icon="mdi-home"
       >
@@ -36,7 +36,7 @@
     <v-main class="auth-main">
       <div class="auth-scroll">
         <v-card
-          class="auth-card elevation-4"
+          class="auth-card"
           :class="{ 'auth-card--wide': route.name === 'register' }"
         >
           <v-card-text class="auth-card__body">
