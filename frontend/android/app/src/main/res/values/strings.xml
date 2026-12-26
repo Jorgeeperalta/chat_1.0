@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Converxar</string>
+    <string name="title_activity_main">Converxar</string>
+    <string name="package_name">com.converxar.app</string>
+    <string name="custom_url_scheme">com.converxar.app</string>
+</resources>

@@ -163,6 +163,11 @@ if (models.PushSubscription) {
   models.PushSubscription.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' });
 }
 
+// Teléfonos con la app nativa (Firebase Cloud Messaging)
+if (models.DeviceToken) {
+  models.DeviceToken.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' });
+}
+
 // Panel de control
 if (models.Plan && models.Organization) {
   models.User.belongsTo(models.Plan, { foreignKey: 'plan_id', as: 'plan', constraints: false });
@@ -351,6 +356,7 @@ const ensureSchema = async () => {
 
   // Tablas nuevas: sync() solo crea la tabla si no existe (no modifica una existente)
   await models.PushSubscription.sync();
+  await models.DeviceToken.sync();
   await models.MessageVoiceTranslation.sync();
   await models.PasswordResetToken.sync();
 
@@ -384,7 +390,7 @@ const ensureSchema = async () => {
   await models.UserBlock.sync();
   await models.Report.sync();
   await convertToUtf8mb4([
-    models.PushSubscription, models.MessageVoiceTranslation, models.PasswordResetToken,
+    models.PushSubscription, models.DeviceToken, models.MessageVoiceTranslation, models.PasswordResetToken,
     models.Plan, models.Organization, models.OrganizationInvitation, models.AdminAuditLog,
     models.VoicePractice, models.PracticeLog, models.LearnItem, models.AiMessage,
     models.Poll, models.PollOption, models.PollVote, models.UserBlock, models.Report,

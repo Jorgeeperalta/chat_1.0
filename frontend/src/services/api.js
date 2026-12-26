@@ -8,6 +8,7 @@ import axios from 'axios';
 import { useAuthStore } from '@/stores/authStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { t } from '@/i18n';
+import { absolutizeUploads } from '@/utils/media';
 
 // Crear instancia de Axios
 // Las rutas ya incluyen el prefijo /api: en producción (mismo origen que el backend)
@@ -39,7 +40,11 @@ api.interceptors.request.use((config) => {
 export const SUSPENDED_KEY = 'converxar_suspended_until';
 
 api.interceptors.response.use(
-  (response) => response,
+  // App de Android: las rutas /uploads de la respuesta pasan a la dirección del servidor
+  (response) => {
+    absolutizeUploads(response.data);
+    return response;
+  },
   async (error) => {
     const authStore = useAuthStore();
     const notificationStore = useNotificationStore();

@@ -7,12 +7,15 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { io } from 'socket.io-client';
+import { Capacitor } from '@capacitor/core';
+import { App as NativeApp } from '@capacitor/app';
 import { useAuthStore } from './authStore';
 import { useChatStore } from './chatStore';
 import { useConversationStore } from './conversationStore';
 import { useCallStore } from './callStore';
 import { usePollStore } from './pollStore';
 import { t } from '@/i18n';
+import { absolutizeUploads } from '@/utils/media';
 
 // Envío rechazado por un bloqueo (chat privado): el motivo se muestra traducido
 const MODERATION_CODES = ['blocked', 'blocked_by_you'];
@@ -89,6 +92,10 @@ export const useSocketStore = defineStore('socket', () => {
         auth: (callback) => callback({ token: authStore.getAccessToken || token }),
       });
       
+      // App de Android: las rutas /uploads de cada evento pasan a la dirección del servidor
+      // (antes que cualquier otro escuchador)
+      socket.value.prependAny?.((event, ...args) => args.forEach(arg => absolutizeUploads(arg)));
+
       // Configurar escuchadores
       setupEventListeners();
       return socket.value;
@@ -321,12 +328,17 @@ export const useSocketStore = defineStore('socket', () => {
    * Avisa al servidor si la app está a la vista. Con la app en segundo plano o la
    * pantalla bloqueada, los mensajes nuevos llegan como notificación push (con sonido y vibración).
    */
-  const sendVisibility = () => {
-    socket.value?.emit('visibility', { visible: document.visibilityState === 'visible' });
+  const sendVisibility = (visible = document.visibilityState === 'visible') => {
+    socket.value?.emit('visibility', { visible });
   };
 
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', sendVisibility);
+    document.addEventListener('visibilitychange', () => sendVisibility());
+  }
+  // App de Android: el aviso nativo de primer/segundo plano es más confiable que el del WebView
+  // (si el servidor cree que la app sigue a la vista, no manda la notificación)
+  if (Capacitor.isNativePlatform()) {
+    NativeApp.addListener('appStateChange', ({ isActive }) => sendVisibility(isActive));
   }
 
   const disconnect = () => {

@@ -1,0 +1,8 @@
+{
+  "appId": "com.converxar.app",
+  "appName": "Converxar",
+  "webDir": "dist-native",
+  "android": {
+    "allowMixedContent": false
+  }
+}

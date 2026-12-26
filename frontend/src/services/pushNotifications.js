@@ -3,23 +3,34 @@
  * @description Suscribe este teléfono/navegador a las notificaciones push del servidor, para
  * recibir los mensajes nuevos (con sonido y vibración) aunque la app esté cerrada.
  * El manejo de la notificación en sí está en public/push-sw.js (service worker).
+ * Dentro de la app de Android cada función deriva a native/pushNotifications.js (Firebase).
  */
 
 import api from '@/services/api';
+import {
+  isNativeApp,
+  getNativePermission,
+  enableNativePush,
+  disableNativePush,
+  listenForNativeNotificationTaps,
+  closeNativeConversationNotifications,
+} from '@/native/pushNotifications';
 
 // En desarrollo no hay service worker: no esperar para siempre a que esté listo
 const SERVICE_WORKER_TIMEOUT_MS = 10000;
 
-export const isPushSupported = () =>
+export const isPushSupported = () => isNativeApp() || (
   typeof window !== 'undefined' &&
   'serviceWorker' in navigator &&
   'PushManager' in window &&
-  'Notification' in window;
+  'Notification' in window
+);
 
 /**
  * En iPhone/iPad las notificaciones push solo funcionan con la app agregada a la pantalla de inicio
  */
 export const needsInstallForPush = () => {
+  if (isNativeApp()) return false;
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -27,7 +38,10 @@ export const needsInstallForPush = () => {
 };
 
 /** @returns {'granted'|'denied'|'default'|'unsupported'} */
-export const getPushPermission = () => (isPushSupported() ? Notification.permission : 'unsupported');
+export const getPushPermission = () => {
+  if (isNativeApp()) return getNativePermission();
+  return isPushSupported() ? Notification.permission : 'unsupported';
+};
 
 const getRegistration = () => Promise.race([
   navigator.serviceWorker.ready,
@@ -52,6 +66,8 @@ const sameKey = (buffer, key) => {
  * @returns {Promise<boolean>} true si quedó activa
  */
 export const syncPushSubscription = async () => {
+  // App instalada: pide el permiso de Android si hace falta y registra el teléfono en Firebase
+  if (isNativeApp()) return (await enableNativePush()) === 'granted';
   if (getPushPermission() !== 'granted') return false;
 
   const { data } = await api.get('/api/push/public-key');
@@ -84,6 +100,7 @@ export const syncPushSubscription = async () => {
  * @returns {Promise<'granted'|'denied'|'default'|'unsupported'>}
  */
 export const enablePushNotifications = async () => {
+  if (isNativeApp()) return enableNativePush();
   if (!isPushSupported()) return 'unsupported';
   const permission = await Notification.requestPermission();
   if (permission === 'granted') await syncPushSubscription();
@@ -95,6 +112,7 @@ export const enablePushNotifications = async () => {
  * Debe llamarse con la sesión todavía activa, para avisarle al servidor.
  */
 export const disablePushNotifications = async () => {
+  if (isNativeApp()) return disableNativePush();
   if (!isPushSupported()) return;
   try {
     const registration = await getRegistration();
@@ -112,6 +130,7 @@ export const disablePushNotifications = async () => {
  * @param {import('vue-router').Router} router
  */
 export const listenForNotificationClicks = (router) => {
+  if (isNativeApp()) return listenForNativeNotificationTaps(router);
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener('message', (event) => {
     if (event.data?.type !== 'open-url') return;
@@ -126,6 +145,7 @@ export const listenForNotificationClicks = (router) => {
  * @param {number|string} conversationId
  */
 export const closeConversationNotifications = async (conversationId) => {
+  if (isNativeApp()) return closeNativeConversationNotifications(conversationId);
   if (!('serviceWorker' in navigator)) return;
   try {
     const registration = await navigator.serviceWorker.getRegistration();
@@ -139,6 +159,8 @@ export const closeConversationNotifications = async (conversationId) => {
  * @param {number} count
  */
 export const setUnreadBadge = async (count) => {
+  // Android arma el número del ícono con las notificaciones mostradas
+  if (isNativeApp()) return;
   try {
     if (count > 0) await navigator.setAppBadge?.(count);
     else await navigator.clearAppBadge?.();

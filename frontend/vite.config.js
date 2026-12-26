@@ -16,13 +16,22 @@ import { fileURLToPath, URL } from 'node:url';
 const BACKEND_ROUTES = [/^\/api\//, /^\/socket\.io\//, /^\/uploads\//, /^\/health$/, /^\/admin(\/|$)/];
 
 // https://vitejs.dev/config/
-export default defineConfig({
+// mode "native" (npm run build:native): la app de Android con Capacitor, ver .env.native
+export default defineConfig(({ mode }) => ({
   plugins: [
+    // App de Android: sin viewport-fit=cover, Capacitor deja la interfaz entre la barra de estado
+    // y la de navegación (con cover se dibujaría debajo y el encabezado quedaría tapado)
+    mode === 'native' && {
+      name: 'native-viewport',
+      transformIndexHtml: (html) => html.replace(', viewport-fit=cover', ''),
+    },
     vue(),
     vueJsx(),
     // PWA: manifiesto + service worker (instalable y con la interfaz disponible sin red).
     // Los navegadores solo registran el service worker en https o en localhost.
     VitePWA({
+      // En la app nativa no hay service worker: la interfaz ya viene dentro del APK
+      disable: mode === 'native',
       // El usuario decide cuándo recargar (no cortar una conversación a mitad): ver PwaPrompts.vue
       registerType: 'prompt',
       // Íconos generados con scripts/generate-icons.ps1 a partir de frontend/branding/converxa.jpeg
@@ -127,4 +136,4 @@ export default defineConfig({
       deps: { inline: ['vuetify'] },
     },
   },
-});
+}));

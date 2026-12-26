@@ -8,6 +8,8 @@
 !**/.env.production.example
 # Solo URLs relativas, sin secretos (las claves nunca van en variables VITE_)
 !frontend/.env.production
+# App de Android: solo la dirección pública del servidor
+!frontend/.env.native
 
 # Logs
 *.log
@@ -16,5 +18,10 @@ iisnode/
 
 # Archivos generados
 /frontend/dist/
+/frontend/dist-native/
 # Paquete para el hosting: se genera con `node scripts/build-deploy.js`
 /deploy-hosting/
+
+# Firebase: clave privada del servidor (secreta) y configuración de la app de Android
+firebase-service-account*.json
+**/google-services.json

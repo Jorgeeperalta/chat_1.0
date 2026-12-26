@@ -11,16 +11,17 @@ const { models } = require('../models');
 const logger = require('../utils/logger');
 const { userRoom } = require('../utils/socketRooms');
 const blockService = require('./blockService');
+const fcmService = require('./fcmService');
 
 const MAX_BODY_LENGTH = 120;
 
 // Claves mal copiadas no deben impedir que arranque la app: solo se desactivan las notificaciones
-let enabled = false;
+let webEnabled = false;
 
 if (config.push.publicKey && config.push.privateKey) {
   try {
     webpush.setVapidDetails(config.push.subject, config.push.publicKey, config.push.privateKey);
-    enabled = true;
+    webEnabled = true;
   } catch (error) {
     logger.error(`❌ Notificaciones push desactivadas: claves VAPID inválidas en el .env (${error.message})`);
   }
@@ -28,9 +29,10 @@ if (config.push.publicKey && config.push.privateKey) {
   logger.warn('⚠️ Notificaciones push desactivadas: faltan VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY en el .env');
 }
 
-const isEnabled = () => enabled;
+// Web Push (navegadores/PWA) o FCM (app nativa): con cualquiera de los dos hay a quién avisar
+const isEnabled = () => webEnabled || fcmService.isEnabled();
 
-const getPublicKey = () => (enabled ? config.push.publicKey : null);
+const getPublicKey = () => (webEnabled ? config.push.publicKey : null);
 
 const displayName = (user) =>
   `${user?.first_name || ''} ${user?.last_name || ''}`.trim() || user?.username || 'Alguien';
@@ -85,7 +87,40 @@ const unreadTotal = async (userId) => {
  * @param {Object} [options]
  * @param {boolean} [options.skipApple] - No enviar a Safari (avisos que no muestran notificación)
  */
-const sendToUser = async (userId, payload, { skipApple = false } = {}) => {
+const sendToUser = async (userId, payload, options = {}) => {
+  await Promise.all([
+    webEnabled && sendWebPush(userId, payload, options),
+    // "read" y "close" solo borran notificaciones: FCM no puede hacerlo sin código nativo propio
+    fcmService.isEnabled() && !payload.type && sendNative(userId, payload),
+  ]);
+};
+
+/** Idioma del usuario (los textos de la app nativa se arman en el servidor) */
+const languageCodeOf = async (userId) => {
+  const user = await models.User.findByPk(userId, { attributes: ['id', 'preferred_language_id', 'native_language_id'] });
+  const languageId = user?.preferred_language_id || user?.native_language_id;
+  const language = languageId ? await models.Language.findByPk(languageId, { attributes: ['code'] }) : null;
+  return language?.code || 'es';
+};
+
+/**
+ * Envía la notificación a los teléfonos con la app nativa (Firebase Cloud Messaging).
+ * Borra los tokens que Firebase da por vencidos (app desinstalada, datos borrados).
+ */
+const sendNative = async (userId, payload) => {
+  const devices = await models.DeviceToken.findAll({ where: { user_id: userId } });
+  if (!devices.length) return;
+  const message = fcmService.buildMessage(payload, await languageCodeOf(userId));
+  await Promise.all(devices.map(async (device) => {
+    try {
+      if (await fcmService.send(device.token, message) === 'invalid') await device.destroy();
+    } catch (error) {
+      logger.warn(`⚠️ No se pudo enviar la notificación nativa al usuario ${userId}: ${error.message}`);
+    }
+  }));
+};
+
+const sendWebPush = async (userId, payload, { skipApple = false } = {}) => {
   let subscriptions = await models.PushSubscription.findAll({ where: { user_id: userId } });
   if (skipApple) subscriptions = subscriptions.filter(subscription => !isAppleEndpoint(subscription.endpoint));
 
@@ -117,7 +152,7 @@ const sendToUser = async (userId, payload, { skipApple = false } = {}) => {
  * @param {Object} params.message - Mensaje recién creado
  */
 const notifyNewMessage = async ({ io, message }) => {
-  if (!enabled) return;
+  if (!isEnabled()) return;
 
   const conversationId = message.conversation_id;
   const [conversation, sender, members] = await Promise.all([
@@ -192,7 +227,7 @@ const notifyNewMessageInBackground = (params) => {
  *   si la llamada terminó mientras tanto, no se manda (pisaría el aviso de "llamada perdida")
  */
 const notifyIncomingCall = async ({ io, caller, conversation, recipientIds, stillRinging = () => true }) => {
-  if (!enabled) return;
+  if (!isEnabled()) return;
   const callerName = displayName(caller);
   for (const userId of recipientIds) {
     if (!stillRinging(userId) || await isAppVisible(io, userId)) continue;
@@ -221,7 +256,7 @@ const notifyIncomingCall = async ({ io, caller, conversation, recipientIds, stil
  * (mismo tag) por "llamada perdida", sin sonido
  */
 const notifyMissedCall = async ({ caller, conversation, recipientIds }) => {
-  if (!enabled) return;
+  if (!isEnabled()) return;
   const callerName = displayName(caller);
   for (const userId of recipientIds) {
     await sendToUser(userId, {
@@ -250,7 +285,7 @@ const notifyMissedCallInBackground = (params) => {
  * de la llamada. No a Safari: da de baja la suscripción si un push no muestra nada.
  */
 const closeCallNotificationInBackground = (userId, conversationId) => {
-  if (!enabled) return;
+  if (!isEnabled()) return;
   setImmediate(() => {
     sendToUser(userId, { type: 'close', tag: `call-${conversationId}` }, { skipApple: true }).catch(error =>
       logger.warn(`⚠️ Error al cerrar la notificación de llamada: ${error.message}`)
@@ -275,7 +310,7 @@ const notifyIncomingCallInBackground = (params) => {
  * @param {number} total - Mensajes sin leer que le quedan
  */
 const notifyConversationRead = async (userId, conversationId, total) => {
-  if (!enabled || !pendingNotifications.delete(pendingKey(userId, conversationId))) return;
+  if (!isEnabled() || !pendingNotifications.delete(pendingKey(userId, conversationId))) return;
   await sendToUser(userId, {
     type: 'read',
     tag: `conversation-${conversationId}`,

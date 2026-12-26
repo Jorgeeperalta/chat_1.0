@@ -11,9 +11,15 @@
     "test": "vitest",
     "test:coverage": "vitest --coverage",
     "cypress": "cypress open",
-    "cypress:run": "cypress run"
+    "cypress:run": "cypress run",
+    "build:native": "vite build --mode native --outDir dist-native && cap sync android",
+    "apk:debug": "node -e \"require('fs').existsSync('android/app/google-services.json')||(console.error('Falta android/app/google-services.json (Firebase): sin ese archivo la app se cierra al registrar las notificaciones'),process.exit(1))\" && npm run build:native && cd android && .\\gradlew.bat assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/push-notifications": "^9.0.3",
     "axios": "^1.6.7",
     "crypto-js": "^4.2.0",
     "date-fns": "^3.3.1",
@@ -27,6 +33,7 @@
     "webfontloader": "^1.6.28"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
     "@mdi/font": "^7.4.47",
     "@rushstack/eslint-patch": "^1.7.2",
     "@types/crypto-js": "^4.2.1",

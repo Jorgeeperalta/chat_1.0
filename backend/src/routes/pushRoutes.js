@@ -89,4 +89,55 @@ router.post(
   }
 );
 
+/**
+ * @route POST /api/push/native/register
+ * @description App nativa (Capacitor): guarda el token de Firebase de este teléfono
+ * @access Privado
+ */
+router.post(
+  '/native/register',
+  [
+    body('token').isString().trim().isLength({ min: 20, max: 512 }),
+    body('platform').optional().isIn(['android', 'ios']),
+  ],
+  async (req, res, next) => {
+    try {
+      if (!validate(req, res)) return;
+      const { token, platform = 'android' } = req.body;
+
+      // El mismo teléfono puede pasar a otro usuario (cerrar sesión e iniciar con otra cuenta)
+      const existing = await models.DeviceToken.findOne({ where: { token } });
+      if (existing) {
+        await existing.update({ user_id: req.userId, platform });
+      } else {
+        await models.DeviceToken.create({ user_id: req.userId, token, platform });
+      }
+      res.status(201).json({ success: true });
+    } catch (error) {
+      logger.error(`❌ Error al registrar el teléfono para notificaciones: ${error.message}`);
+      next(error);
+    }
+  }
+);
+
+/**
+ * @route POST /api/push/native/unregister
+ * @description Deja de avisar a este teléfono (al cerrar sesión)
+ * @access Privado
+ */
+router.post(
+  '/native/unregister',
+  [body('token').isString().trim().notEmpty()],
+  async (req, res, next) => {
+    try {
+      if (!validate(req, res)) return;
+      await models.DeviceToken.destroy({ where: { token: req.body.token, user_id: req.userId } });
+      res.json({ success: true });
+    } catch (error) {
+      logger.error(`❌ Error al dar de baja el teléfono: ${error.message}`);
+      next(error);
+    }
+  }
+);
+
 module.exports = router;

@@ -19,6 +19,7 @@ import './assets/scss/main.scss';
 // Importar App y Router
 import App from './App.vue';
 import router from './router';
+import { setupBackButton } from './native/backButton';
 import { useAuthStore } from './stores/authStore';
 import { useThemeStore } from './stores/themeStore';
 
@@ -147,6 +148,8 @@ app.use(createPinia());
 app.use(vuetify);
 app.use(i18n);
 app.use(router);
+// App de Android: el botón "atrás" navega dentro de la app en vez de cerrarla
+setupBackButton(router);
 
 // Fuente del sistema (como el panel): sin descargar Roboto de Google, ver main.scss
 

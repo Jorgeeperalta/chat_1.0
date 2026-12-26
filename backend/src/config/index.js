@@ -16,6 +16,14 @@ if (fs.existsSync(envPath)) {
   console.warn('⚠️  Archivo .env no encontrado. Usando valores por defecto.');
 }
 
+// La app de Android/iOS (Capacitor) corre en https://localhost o capacitor://localhost y le pide a
+// la API con su dirección completa: esos orígenes se suman siempre a los de CORS_ORIGIN
+const NATIVE_APP_ORIGINS = (process.env.NATIVE_APP_ORIGINS ?? 'https://localhost,capacitor://localhost')
+  .split(',').map(origin => origin.trim()).filter(Boolean);
+const corsOrigins = () => [
+  ...new Set([...(process.env.CORS_ORIGIN?.split(',') || ['http://localhost:8080', 'http://localhost:5173']), ...NATIVE_APP_ORIGINS]),
+];
+
 // Variable con JSON: si está mal escrita no se cae el servidor, se usa el valor por defecto
 const parseJson = (value, fallback) => {
   if (!value) return fallback;
@@ -98,7 +106,7 @@ const config = {
     pingInterval: parseInt(process.env.SOCKET_IO_PING_INTERVAL, 10) || 25000,
     maxHttpBufferSize: 10 * 1024 * 1024, // 10MB
     cors: {
-      origin: process.env.CORS_ORIGIN?.split(',') || ['http://localhost:8080', 'http://localhost:5173'],
+      origin: corsOrigins(),
       methods: process.env.CORS_METHODS?.split(',') || ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: process.env.CORS_ALLOWED_HEADERS?.split(',') || ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization'],
       credentials: process.env.CORS_CREDENTIALS === 'true',
@@ -272,7 +280,7 @@ const config = {
     // Activar solo cuando el sitio tenga certificado (envía Strict-Transport-Security)
     forceHttps: process.env.FORCE_HTTPS === 'true',
     cors: {
-      origin: process.env.CORS_ORIGIN?.split(',') || ['http://localhost:8080', 'http://localhost:5173'],
+      origin: corsOrigins(),
       credentials: process.env.CORS_CREDENTIALS === 'true',
     },
   },
@@ -286,6 +294,10 @@ const config = {
     publicKey: process.env.VAPID_PUBLIC_KEY || '',
     privateKey: process.env.VAPID_PRIVATE_KEY || '',
     subject: process.env.VAPID_SUBJECT || 'mailto:admin@converxar.com',
+    // App nativa (Firebase Cloud Messaging): clave de la cuenta de servicio de Firebase.
+    // Archivo secreto, nunca en git; en el hosting va en la raíz del sitio (junto a web.config).
+    fcmServiceAccountFile: process.env.FCM_SERVICE_ACCOUNT_FILE
+      || path.resolve(__dirname, '../../firebase-service-account.json'),
   },
   
   // ============================================
